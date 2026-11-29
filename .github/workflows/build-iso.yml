@@ -306,13 +306,43 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config --global --add safe.directory "$GITHUB_WORKSPACE/firstrib_backup"
 
-      - name: fetch vdpup boot assets from Git LFS
+      - name: cache FirstRib vdpup assets (kernel, modules, initrd, firmware)
+        id: firstrib-assets
+        uses: actions/cache@v6
+        with:
+          path: |
+            ${{ github.workspace }}/cache/vdpup-vmlinuz
+            ${{ github.workspace }}/cache/vdpup-00modules.sfs
+            ${{ github.workspace }}/cache/vdpup-initrd.gz
+            ${{ github.workspace }}/cache/01firmware.sfs
+          key: firstrib-assets-6.1.52
+
+      - name: fetch FirstRib vdpup assets from Git LFS
+        if: steps.firstrib-assets.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/firstrib_backup"
           git lfs install --local
           git lfs pull
           sha256sum -c SHA256SUMS
+
+      - name: seed FirstRib vdpup assets from firstrib_backup
+        if: steps.firstrib-assets.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/cache"
+          # All four boot assets live in the firstrib_backup submodule. Seeding
+          # them here means fetch_vdpup_assets() and the --firmware handoff below
+          # do no network I/O; the only remaining upstream fetches are the rstl
+          # kernel release.
+          install -m644 "$GITHUB_WORKSPACE/firstrib_backup/vmlinuz" \
+            "$GITHUB_WORKSPACE/cache/vdpup-vmlinuz"
+          install -m644 "$GITHUB_WORKSPACE/firstrib_backup/00modules.sfs" \
+            "$GITHUB_WORKSPACE/cache/vdpup-00modules.sfs"
+          install -m644 "$GITHUB_WORKSPACE/firstrib_backup/initrd.gz" \
+            "$GITHUB_WORKSPACE/cache/vdpup-initrd.gz"
+          install -m644 "$GITHUB_WORKSPACE/firstrib_backup/01firmware.sfs" \
+            "$GITHUB_WORKSPACE/cache/01firmware.sfs"
 
       - name: cache rootfs package archives
         uses: actions/cache@v6
@@ -321,49 +351,6 @@ jobs:
           key: pacman-${{ matrix.arch }}-${{ steps.epoch.outputs.week }}
           restore-keys: |
             pacman-${{ matrix.arch }}-
-
-      - name: cache huge-kernel firmware
-        uses: actions/cache@v6
-        with:
-          path: ${{ github.workspace }}/cache/01firmware.sfs
-          key: cachyos-firmware
-
-      - name: fetch huge-kernel firmware
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/cache"
-          [ -s "$GITHUB_WORKSPACE/cache/01firmware.sfs" ] && exit 0
-          URL="https://gitlab.com/firstrib/firstrib/-/raw/master/latest/build_system/huge_kernels/kernel_usrmerge_default/01firmware.sfs"
-          for attempt in 1 2 3 4; do
-            if curl -fL --connect-timeout 30 --max-time 1800 --retry 3 --retry-delay 5 \
-                "$URL" -o "$GITHUB_WORKSPACE/cache/01firmware.sfs"; then
-              echo "firmware fetched on attempt $attempt"
-              break
-            fi
-            echo "::warning::firmware fetch attempt $attempt failed, retrying"
-            sleep 5
-          done
-          [ -s "$GITHUB_WORKSPACE/cache/01firmware.sfs" ] \
-            || { echo "::error::firmware download failed after 4 attempts"; exit 1; }
-
-      - name: cache vdpup huge kernel modules sfs
-        uses: actions/cache@v6
-        with:
-          path: ${{ github.workspace }}/cache/vdpup-00modules.sfs
-          key: vdpup-modules-6.1.52
-
-      - name: seed vdpup kernel and initrd from firstrib_backup
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/cache"
-          # Only 00modules.sfs is fetched upstream now: the kernel and initrd
-          # come from the firstrib_backup submodule. fetch_vdpup_assets() skips
-          # files that are already in --cache, so --fetch-vdpup below downloads
-          # just the modules.
-          install -m644 "$GITHUB_WORKSPACE/firstrib_backup/vmlinuz" \
-            "$GITHUB_WORKSPACE/cache/vdpup-vmlinuz"
-          install -m644 "$GITHUB_WORKSPACE/firstrib_backup/initrd.gz" \
-            "$GITHUB_WORKSPACE/cache/vdpup-initrd.gz"
 
       - name: cache cachyos kernel assets (initrd + modules sfs)
         uses: actions/cache@v6
