@@ -276,6 +276,21 @@ jobs:
             base-devel sudo git wget xorriso mtools dosfstools \
             squashfs-tools artools-base grub kmod cpio gzip xz zstd jq curl
 
+      - name: install git-lfs
+        run: |
+          set -euo pipefail
+          # git-lfs is not guaranteed to be in the Artix repos, so use the
+          # upstream static build. It is needed before checkout pulls the
+          # firstrib_backup submodule (whose vmlinuz/initrd.gz are LFS objects).
+          if ! command -v git-lfs >/dev/null 2>&1; then
+            ver=3.7.1
+            curl -fL --retry 3 --connect-timeout 30 -o /tmp/git-lfs.tar.gz \
+              "https://github.com/git-lfs/git-lfs/releases/download/v${ver}/git-lfs-linux-amd64-v${ver}.tar.gz"
+            tar -xzf /tmp/git-lfs.tar.gz -C /tmp
+            install -m755 "/tmp/git-lfs-${ver}/git-lfs" /usr/local/bin/git-lfs
+          fi
+          git lfs version
+
       - name: provide the arch chroot command name used by the builder
         run: ln -s /usr/bin/artix-chroot /usr/local/bin/arch-chroot
 
@@ -287,7 +302,17 @@ jobs:
           submodules: recursive
 
       - name: trust git checkout (dubious ownership)
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/firstrib_backup"
+
+      - name: fetch vdpup boot assets from Git LFS
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/firstrib_backup"
+          git lfs install --local
+          git lfs pull
+          sha256sum -c SHA256SUMS
 
       - name: cache rootfs package archives
         uses: actions/cache@v6
@@ -321,14 +346,24 @@ jobs:
           [ -s "$GITHUB_WORKSPACE/cache/01firmware.sfs" ] \
             || { echo "::error::firmware download failed after 4 attempts"; exit 1; }
 
-      - name: cache vdpup huge kernel (vmlinuz + modules sfs + initrd)
+      - name: cache vdpup huge kernel modules sfs
         uses: actions/cache@v6
         with:
-          path: |
-            ${{ github.workspace }}/cache/vdpup-vmlinuz
-            ${{ github.workspace }}/cache/vdpup-00modules.sfs
-            ${{ github.workspace }}/cache/vdpup-initrd.gz
-          key: vdpup-kernel-6.1.52
+          path: ${{ github.workspace }}/cache/vdpup-00modules.sfs
+          key: vdpup-modules-6.1.52
+
+      - name: seed vdpup kernel and initrd from firstrib_backup
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/cache"
+          # Only 00modules.sfs is fetched upstream now: the kernel and initrd
+          # come from the firstrib_backup submodule. fetch_vdpup_assets() skips
+          # files that are already in --cache, so --fetch-vdpup below downloads
+          # just the modules.
+          install -m644 "$GITHUB_WORKSPACE/firstrib_backup/vmlinuz" \
+            "$GITHUB_WORKSPACE/cache/vdpup-vmlinuz"
+          install -m644 "$GITHUB_WORKSPACE/firstrib_backup/initrd.gz" \
+            "$GITHUB_WORKSPACE/cache/vdpup-initrd.gz"
 
       - name: cache cachyos kernel assets (initrd + modules sfs)
         uses: actions/cache@v6
@@ -505,7 +540,8 @@ jobs:
 
             # 2/3 vdpup variant: the cachyos wrap squashed 07rootfs/ in place;
             # hardlink that frugal, swap the three boot files for the stock
-            # huge-kernel assets (all cached), rewrap into a second ISO. No
+            # huge-kernel assets (vmlinuz + initrd from the firstrib_backup
+            # submodule, 00modules.sfs cached), rewrap into a second ISO. No
             # second rootfs build at all.
             ./mkfrugal-rstl.sh --fetch-vdpup --cache "$CACHE"
             V="$STAGE/rstlsway-vdpup"

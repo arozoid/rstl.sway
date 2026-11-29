@@ -14,3 +14,6 @@
 [submodule "rstl-pick"]
 	path = rstl-pick
 	url = https://github.com/arozoid/rstl-pick.git
+[submodule "firstrib_backup"]
+	path = firstrib_backup
+	url = https://github.com/arozoid/firstrib_backup.git
