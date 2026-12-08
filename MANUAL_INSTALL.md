@@ -241,7 +241,8 @@ need a terminal or show only one choice.
 build with image support; older versions fall back to a text-only preview and
 still apply the wallpaper). `rstl-power` needs `swayidle` and `swaylock`; the power-profile
 selector appears only when `power-profiles-daemon` is installed. display scale
-choices match the 1.0–2.0 range accepted by `scripts/auto-scale.sh`.
+choices are 1.0, 1.5 and 2.0, the whole/half steps used by
+`scripts/auto-scale.sh`.
 
 the base edition does not install `awww`, `swayidle` or `swaylock`: display,
 input and shortcut settings work there, but `rstl-wallpaper` saves the choice

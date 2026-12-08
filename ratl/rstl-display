@@ -107,7 +107,7 @@ mode_selected=$(printf '%s' "$modes" | jq --arg current "$current_mode" '
 current_scale=$(printf '%s' "$output_json" | jq -r '(.scale // 1) | tostring' |
     awk '{ printf "%.2f", $1 }' | sed 's/0$//')
 scales=$(jq -n '
-    ["1.0", "1.25", "1.5", "1.75", "2.0"]
+    ["1.0", "1.5", "2.0"]
     | map({ label: ., value: . })')
 scale_selected=$(printf '%s' "$scales" | jq --arg current "$current_scale" '
     (map(.value) | index($current)) // 0')

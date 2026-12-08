@@ -16,7 +16,10 @@
 # diagonal. Diagonal alone cannot tell a 34" 2560x1080 ultrawide (~81 PPI,
 # needs 1.0x) from a 12.5" 2560x1440 laptop (~235 PPI, needs 2.0x). We aim
 # for the reference panel's effective density (~117 PPI):
-#   scale = round(PPI / target_PPI / 0.25) * 0.25, clamped to 1.0..2.0
+#   scale = round(PPI / target_PPI / 0.5) * 0.5, clamped to 1.0..2.0
+# only whole and half steps are used (1.0, 1.5, 2.0) and ties round down, so a
+# computed 1.25 becomes 1.0 rather than 1.5. Explicit per-display overrides are
+# instead floored to the step below when they are not already on the grid.
 # so a large low-density panel stays at 1.0x instead of getting a huge UI.
 #
 # Density alone under-scales a big standard-aspect 1440p panel: a 32"
@@ -35,7 +38,7 @@
 # They keep the same real-world size on normal panels; the cursor uses a fixed
 # logical size that stays comfortable at both 1x and 2x. Large standard-aspect
 # panels get one extra yambar multiplier: keeping the reference's 7.8mm bar on
-# a 32" desktop makes it look tiny at 1.5x, so those panels use a 1.75x larger
+# a 32" desktop makes it look tiny at 1.5x, so those panels use a 1.5x larger
 # bar and font. For a TV viewed from across the room, raise REF_BAR_PX /
 # REF_FONT_PX instead of reintroducing diagonal bands.
 # ============================================================
@@ -83,7 +86,7 @@ REF_CURSOR_PX=25
 
 # ---------- scale rule (by pixel density) ----------
 # The reference panel is ~235 PPI at scale 2.0, so aim for ~117 effective
-# PPI. Scale to the nearest 0.25 and clamp to 1.0..2.0: this keeps a 34"
+# PPI. Scale to the nearest 0.5 step (ties down) and clamp to 1.0..2.0: this keeps a 34"
 # 2560x1080 ultrawide (~81 PPI) at 1.0x, gives a 27" 4K (~163 PPI) 1.5x,
 # and a 12.5" 2560x1440 laptop (~235 PPI) 2.0x. Diagonal alone is not enough:
 # large low-density panels and smaller high-density panels can share a
@@ -91,14 +94,14 @@ REF_CURSOR_PX=25
 REF_SCALE=2.0
 MIN_SCALE=1.0
 MAX_SCALE=2.0
-SCALE_STEP=0.25
+SCALE_STEP=0.5
 
 # large standard-aspect monitor floor (see the rule above)
 LARGE_PANEL_MIN_DIAG=30
 LARGE_PANEL_MIN_HEIGHT=1440
 LARGE_PANEL_MAX_ASPECT=1.9
 LARGE_PANEL_MIN_SCALE=1.5
-LARGE_PANEL_YAMBAR_MULT=1.75
+LARGE_PANEL_YAMBAR_MULT=1.5
 
 # ============================================================
 # helpers
@@ -111,6 +114,34 @@ round() {
         BEGIN {
             s = n < 0 ? -1 : 1
             printf "%d", s * int(s * n + 0.5)
+        }
+    '
+}
+
+# nearest integer with exact halves rounded DOWN, so automatic scale steps of
+# 0.5 turn 1.25 into 1.0 and 1.75 into 1.5 (never a quarter step).
+round_half_down() {
+    awk -v n="$1" '
+        BEGIN {
+            s = n < 0 ? -1 : 1
+            printf "%d", s * int(s * n + 0.5 - 0.000001)
+        }
+    '
+}
+
+# Keep an explicit per-output scale on the 0.5 grid (1.0, 1.5, 2.0, ...). A
+# value already on the grid is returned unchanged; anything in between is
+# floored to the nearest lower step, so 1.25 -> 1.0 and 1.75 -> 1.5.
+snap_scale() {
+    awk -v v="$1" -v step="$SCALE_STEP" '
+        BEGIN {
+            steps = v / step
+            near = int(steps + 0.5)
+            if (near - steps < 0.000001 && steps - near < 0.000001) {
+                printf "%.1f", near * step
+            } else {
+                printf "%.1f", int(steps) * step
+            }
         }
     '
 }
@@ -211,6 +242,9 @@ while IFS="$(printf '\t')" read -r cur_out cur_width cur_height; do
     cur_h=${2:-0}
     cur_diag=$(calc "sqrt($cur_w*$cur_w+$cur_h*$cur_h)/25.4")
     scale="$(scale_override "$cur_out")" || scale=""
+    # explicit overrides are snapped per output too: leave an on-grid value
+    # (1.5) alone, floor anything between the steps (1.25 -> 1.0)
+    [ -n "$scale" ] && scale=$(snap_scale "$scale")
 
     # physical dims unknown -> default sane 2k values
     if [ "$cur_w" -eq 0 ] || [ "$cur_h" -eq 0 ] || [ "$(calc "$cur_diag < 1")" -eq 1 ]; then
@@ -241,7 +275,7 @@ while IFS="$(printf '\t')" read -r cur_out cur_width cur_height; do
     # ---- explicit per-output override wins ----
     if [ -z "$scale" ]; then
         # ---- otherwise pick scale by pixel density ----
-        scale_steps=$(round "$(calc "$cur_ppi / $TARGET_PPI / $SCALE_STEP")")
+        scale_steps=$(round_half_down "$(calc "$cur_ppi / $TARGET_PPI / $SCALE_STEP")")
         scale=$(calc "$scale_steps * $SCALE_STEP")
         if [ "$(calc "$scale < $MIN_SCALE")" -eq 1 ]; then
             scale=$MIN_SCALE
