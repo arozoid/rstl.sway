@@ -18,8 +18,8 @@
 # for the reference panel's effective density (~117 PPI):
 #   scale = round(PPI / target_PPI / 0.5) * 0.5, clamped to 1.0..2.0
 # only whole and half steps are used (1.0, 1.5, 2.0) and ties round down, so a
-# computed 1.25 becomes 1.0 rather than 1.5. Explicit per-display overrides are
-# instead floored to the step below when they are not already on the grid.
+# value exactly between two steps (1.25, 1.75) becomes the lower one. Explicit
+# per-display overrides round to the same grid with the same tie rule.
 # so a large low-density panel stays at 1.0x instead of getting a huge UI.
 #
 # Density alone under-scales a big standard-aspect 1440p panel: a 32"
@@ -129,19 +129,14 @@ round_half_down() {
     '
 }
 
-# Keep an explicit per-output scale on the 0.5 grid (1.0, 1.5, 2.0, ...). A
-# value already on the grid is returned unchanged; anything in between is
-# floored to the nearest lower step, so 1.25 -> 1.0 and 1.75 -> 1.5.
-snap_scale() {
+# Round an explicit per-output scale to the 0.5 grid (1.0, 1.5, 2.0, ...). A
+# value already on the grid is returned unchanged; exact midpoints round down,
+# so 1.25 -> 1.0 and 1.75 -> 1.5.
+round_scale() {
     awk -v v="$1" -v step="$SCALE_STEP" '
         BEGIN {
             steps = v / step
-            near = int(steps + 0.5)
-            if (near - steps < 0.000001 && steps - near < 0.000001) {
-                printf "%.1f", near * step
-            } else {
-                printf "%.1f", int(steps) * step
-            }
+            printf "%.1f", int(steps + 0.5 - 0.000001) * step
         }
     '
 }
@@ -176,6 +171,25 @@ scale_override() {
     # keep the override inside the same supported range as the auto rule
     [ "$(calc "$value >= $MIN_SCALE && $value <= $MAX_SCALE")" -eq 1 ] || return 1
     printf '%s\n' "$value"
+}
+
+# $0 = none; echoes the backlight device yambar should read. Prefer the device
+# brightnessctl drives (also what the brightness keys change), then the first
+# entry in /sys/class/backlight. yambar requires an explicit name and does not
+# fall back on its own.
+backlight_device() {
+    dev=""
+    if command -v brightnessctl >/dev/null 2>&1; then
+        dev=$(brightnessctl -m 2>/dev/null | awk -F, 'NR == 1 { print $1 }')
+    fi
+    if [ -z "$dev" ]; then
+        for bl in /sys/class/backlight/*; do
+            [ -e "$bl" ] || continue
+            dev=${bl##*/}
+            break
+        done
+    fi
+    printf '%s\n' "$dev"
 }
 
 # $1 = sway output name ("eDP-1"); echoes "W H" (mm) or nothing
@@ -242,9 +256,9 @@ while IFS="$(printf '\t')" read -r cur_out cur_width cur_height; do
     cur_h=${2:-0}
     cur_diag=$(calc "sqrt($cur_w*$cur_w+$cur_h*$cur_h)/25.4")
     scale="$(scale_override "$cur_out")" || scale=""
-    # explicit overrides are snapped per output too: leave an on-grid value
-    # (1.5) alone, floor anything between the steps (1.25 -> 1.0)
-    [ -n "$scale" ] && scale=$(snap_scale "$scale")
+    # explicit overrides round per output too: an on-grid value (1.5) is left
+    # alone, and a midpoint like 1.25 rounds down to 1.0
+    [ -n "$scale" ] && scale=$(round_scale "$scale")
 
     # physical dims unknown -> default sane 2k values
     if [ "$cur_w" -eq 0 ] || [ "$cur_h" -eq 0 ] || [ "$(calc "$cur_diag < 1")" -eq 1 ]; then
@@ -352,10 +366,14 @@ if [ -f "$YAMBAR_SRC" ]; then
     mkdir -p "${YAMBAR_OUT%/*}"
     clock_format="%H:%M"
     [ -r "$DOTFILES_DIR/local/clock-format" ] && clock_format=$(cat "$DOTFILES_DIR/local/clock-format")
+    backlight_name=$(backlight_device)
+    # keep the source fallback if no backlight exists (desktop, VM, ...)
+    [ -n "$backlight_name" ] || backlight_name=intel_backlight
     sed -E \
         -e "s/^([[:space:]]*height:[[:space:]]*)[0-9]+/\1$bar_height/" \
         -e "s/pixelsize=[0-9]+/pixelsize=$bar_font/" \
         -e "s/^([[:space:]]*time-format:[[:space:]]*).*/\1\"$clock_format\"/" \
+        -e "s/^([[:space:]]*name:[[:space:]]*)intel_backlight[[:space:]]*$/\1$backlight_name/" \
         "$YAMBAR_SRC" > "${YAMBAR_OUT}.new" \
         && mv "${YAMBAR_OUT}.new" "$YAMBAR_OUT"
 else

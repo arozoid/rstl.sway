@@ -585,6 +585,9 @@ bindkey '^H' backward-kill-word
 bindkey '^[[1;5D' backward-word
 bindkey '^[[1;5C' forward-word
 
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+
 ## prompt
 PROMPT='%F{green}%n%f@%f%m%f %F{green}%~%f ${USER_CHAR} '
 setopt PROMPT_SUBST

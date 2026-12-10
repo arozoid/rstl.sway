@@ -16,6 +16,8 @@ bar:
         content: {string: {text: " "}}
 
     - backlight:
+        # auto-scale.sh rewrites this to the detected device (intel_backlight,
+        # amdgpu_bl1, acpi_video0, ...); this value is only the fallback.
         name: intel_backlight
         content:
           map:
