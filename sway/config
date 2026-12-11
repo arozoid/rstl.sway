@@ -15,6 +15,10 @@
 #
 # rstl-tune stores per-user overrides in local/, which installers preserve.
 
+### startup requirements
+exec "dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP; systemctl --user start sway-session.target"
+exec swaymsg -t subscribe '["shutdown"]' && systemctl --user stop sway-session.target
+
 ### modifier
 set $mod Mod4 
 
