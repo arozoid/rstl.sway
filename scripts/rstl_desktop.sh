@@ -31,8 +31,18 @@
 # fullscreen_mode == 1, an i3 compat quirk, so only con and
 # floating_con nodes count.)
 #
+# Workspaces are per output too. Sway names are global, so the
+# workspaces are called "<output>:<n>" and each bar is rendered
+# with a map for its own output only; 1-9 then mean the same
+# thing on every screen. Numeric workspaces left over from sway's
+# startup, or workspaces left on an output by a monitor that was
+# unplugged, are renamed into the output they ended up on.
+#
 # autostart runs this in the background, and it owns
-# awww-daemon, so nothing else has to start it. By hand:
+# awww-daemon, so nothing else has to start it. It also reruns
+# auto-scale.sh when the active outputs or their modes change, so a
+# hotplug rescales the new screen and resizes the bars without a reload.
+# By hand:
 #
 #   rstl_desktop.sh            supervise: react to sway events
 #   rstl_desktop.sh --once     one reconcile pass, then exit
@@ -40,8 +50,10 @@
 #   rstl_desktop.sh --stop     stop the supervisor and every bar
 #
 # Bookkeeping lives in $XDG_RUNTIME_DIR/rstl.sway/desktop: bar
-# pids, the wallpaper each output last got, the event fifo. It is
-# wiped on logout, so a new session always starts from scratch.
+# pids, the wallpaper each output last got, the event fifo. The
+# workspace helper keeps its `back` history in the sibling workspaces/
+# directory. It is all wiped on logout, so a new session always
+# starts from scratch.
 # ============================================================
 
 set -u
@@ -56,6 +68,12 @@ YAMBAR_CFG="$YAMBAR_BASE"
 [ -f "$YAMBAR_CFG" ] || YAMBAR_CFG="$YAMBAR_SRC"
 # pids, last applied wallpapers, the event fifo
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/rstl.sway/desktop"
+# toggle-monitors.sh drops this while it moves workspaces back to their
+# outputs; renaming them mid-restore would break that move
+WORKSPACE_HOLD="${XDG_RUNTIME_DIR:-/tmp}/rstl.sway/workspaces.hold"
+# bump when render_bar_cfg changes: the generated per-output configs are
+# keyed by the base config's checksum, which does not change with this file
+BAR_RENDER_VERSION=2
 # The wallpaper dialog writes local/wallpaper and local/wallpapers/<OUTPUT>.
 # Prefer those over the repository defaults, and keep the environment
 # overrides working for tests and one-off runs.
@@ -95,6 +113,11 @@ fi
 # both lists hold one output name per line, as sway spells them
 active_outputs=""
 fullscreen_outputs=""
+# active outputs + modes from the last time auto-scale.sh ran, so a hotplug or
+# a mode change can re-render the DPI-sized bar config without a reload
+active_signature=""
+known_signature=""
+known_signature_ready=0
 
 # fill both lists. bail out (leaving the bars alone) when sway does
 # not answer: an empty answer is a broken socket, not a session
@@ -105,6 +128,15 @@ sway_state() {
     tree=$(swaymsg -t get_tree 2>/dev/null) || return 1
     active_outputs=$(printf '%s' "$outputs" | jq -r '
         .[] | select(.active) | .name')
+    # name + mode, so a hotplug or resolution change is visible even when the
+    # set of output names stays the same
+    active_signature=$(printf '%s' "$outputs" | jq -r '
+        .[] | select(.active) |
+        [ .name,
+          (.current_mode.width // 0),
+          (.current_mode.height // 0),
+          (.current_mode.refresh // 0) ] |
+        @tsv' | LC_ALL=C sort)
     # which workspaces are on screen comes from get_workspaces: the
     # tree's workspace nodes do not carry a visible flag (sway 1.12)
     visible=$(swaymsg -t get_workspaces 2>/dev/null \
@@ -124,6 +156,121 @@ sway_state() {
                       and .fullscreen_mode == 1)))
           | .name ]
         | .[]')
+}
+
+# auto-scale.sh picks the scale and renders the DPI-sized bar config from
+# whatever outputs were active when it last ran. A monitor plugged in later
+# keeps 1x and reuses the old bar size until something reruns it, which is why
+# hotplug used to need a manual reload. Rerun it when the active outputs or
+# their modes change; NO_RESTART lets this supervisor finish the pass and
+# restart the bars itself instead of auto-scale killing it from the inside.
+rescale_on_output_change() {
+    if [ "$known_signature_ready" -eq 0 ]; then
+        known_signature="$active_signature"
+        known_signature_ready=1
+        return 0
+    fi
+    [ "$active_signature" = "$known_signature" ] && return 0
+    RSTL_AUTOSCALE_NO_RESTART=1 \
+        "$DOTFILES_DIR/scripts/auto-scale.sh" >/dev/null 2>&1 || true
+    # auto-scale only changes scales; keep the signature from before it ran so
+    # its own sway output events do not run it again
+    known_signature="$active_signature"
+    # auto-scale may have run while an output was disappearing; refresh so the
+    # rest of this pass works on the current set
+    sway_state || true
+}
+
+# ============================================================
+# workspaces
+# ============================================================
+
+# true while toggle-monitors.sh is restoring outputs. The marker lives
+# next to STATE_DIR so both scripts agree on it.
+workspace_hold_active() {
+    [ -f "$WORKSPACE_HOLD" ] || return 1
+    stamp=$(cat "$WORKSPACE_HOLD" 2>/dev/null)
+    case "$stamp" in
+        '' | *[!0-9]*)
+            rm -f "$WORKSPACE_HOLD" 2>/dev/null
+            return 1
+            ;;
+    esac
+    now=$(date +%s)
+    [ $((now - stamp)) -lt 60 ] && return 0
+    # a marker left behind by a manual re-enable must not disable this
+    rm -f "$WORKSPACE_HOLD" 2>/dev/null
+    return 1
+}
+
+# Each output owns the names "<output>:1" ... "<output>:9" (the key
+# bindings use the same scheme). Anything else sitting on an active output
+# - the numeric workspace sway creates on login or hotplug, workspaces
+# dumped there when a monitor disappears - is renamed into that output's
+# namespace so the bar can show it. The old number is kept when it is
+# still free, so a first migration does not shuffle the labels.
+reconcile_workspace_names() {
+    [ -n "$active_outputs" ] || return 0
+    workspace_hold_active && return 0
+    wss=$(swaymsg -t get_workspaces -r 2>/dev/null) || return 0
+    [ -n "$wss" ] || return 0
+
+    for out in $active_outputs; do
+        used=" "
+        own=$(printf '%s' "$wss" | jq -r --arg out "$out" --arg p "$out:" '
+            .[] | select(.output == $out) | .name
+            | select(startswith($p)) | .[($p | length):]')
+        for n in $own; do
+            case "$n" in
+                [1-9]) used="$used$n " ;;
+            esac
+        done
+
+        foreign=$(printf '%s' "$wss" | jq -r --arg out "$out" --arg p "$out:" '
+            [ .[] | select(.output == $out) | select(.name | startswith($p) | not)
+              | { num: .num, name: .name } ]
+            | sort_by([.num, .name]) | .[]
+            | [ (.num | tostring), .name ] | @tsv')
+        [ -n "$foreign" ] || continue
+
+        mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+        tmp=$(mktemp "$STATE_DIR/.workspaces.XXXXXX" 2>/dev/null) || return 0
+        printf '%s\n' "$foreign" > "$tmp"
+        while IFS="$(printf '\t')" read -r num name; do
+            [ -n "$name" ] || continue
+            # keep the number it had if it is free: "3" and "HDMI-A-1:3"
+            # both mean workspace 3 to the person using it
+            want=
+            case "$num" in
+                [1-9]) want=$num ;;
+                *)
+                    case "$name" in
+                        *:[1-9]) want=${name##*:} ;;
+                    esac
+                    ;;
+            esac
+            if [ -n "$want" ]; then
+                case " $used " in
+                    *" $want "*) want= ;;
+                esac
+            fi
+            if [ -z "$want" ]; then
+                want=1
+                while [ "$want" -le 9 ]; do
+                    case " $used " in
+                        *" $want "*) want=$((want + 1)) ;;
+                        *) break ;;
+                    esac
+                done
+                [ "$want" -le 9 ] || continue
+            fi
+            if swaymsg rename workspace "\"$name\"" to "\"$out:$want\"" \
+                >/dev/null 2>&1; then
+                used="$used$want "
+            fi
+        done < "$tmp"
+        rm -f "$tmp"
+    done
 }
 
 # exit 0 when $1 is one of the words in $2
@@ -159,8 +306,9 @@ bar_bad_file() {
 }
 
 # render the per-output config: drop any monitor: from the source
-# (one copy per output, so the generated one has to win) and add
-# ours right under the bar: key
+# (one copy per output, so the generated one has to win), add ours
+# right under the bar: key, and replace the workspace map with one
+# that only knows this output's names
 render_bar_cfg() {
     out="$1"
     mkdir -p "$YAMBAR_DIR" 2>/dev/null || return 1
@@ -172,7 +320,44 @@ render_bar_cfg() {
             done = 1
             next
         }
+        /^[ \t]*# RSTL_BAR_WORKSPACES_BEGIN/ {
+            print
+            bar_workspaces(out)
+            inside = 1
+            next
+        }
+        inside {
+            if ($0 ~ /^[ \t]*# RSTL_BAR_WORKSPACES_END/) {
+                inside = 0
+                print
+            }
+            next
+        }
         { print }
+
+        # hide the other outputs by rendering them with the catch-all
+        # particle: empty text, and no module spacing (which would still
+        # take room for every hidden workspace). padding lives in the text.
+        function bar_workspaces(out, d) {
+            print "        sort: ascending"
+            print "        left-spacing: 0"
+            print "        right-spacing: 0"
+            print "        content:"
+            for (d = 1; d <= 9; d++)
+                bar_workspace(out, d)
+            print "          \"\":"
+            print "            string: {text: \"\"}"
+        }
+
+        function bar_workspace(out, d) {
+            print "          \"" out ":" d "\":"
+            print "            map:"
+            print "              default:"
+            print "                string: {text: \"  " d "  \", foreground: 666666ff}"
+            print "              conditions:"
+            print "                focused:"
+            print "                  string: {text: \"  " d "  \", foreground: ffffffff}"
+        }
     ' "$YAMBAR_CFG" > "$(bar_cfg "$out").new" 2>/dev/null || return 1
     mv -f "$(bar_cfg "$out").new" "$(bar_cfg "$out")"
 }
@@ -240,7 +425,8 @@ reconcile_bars() {
         # auto-scale.sh re-rendered the base config: new config,
         # new yambar. the stamp is its checksum, not its mtime, so
         # a rewrite inside the same second still counts
-        stamp=$(cksum < "$YAMBAR_CFG" 2>/dev/null | awk '{print $1 "-" $2}')
+        stamp=$(cksum < "$YAMBAR_CFG" 2>/dev/null |
+            awk '{print $1 "-" $2}')-"$BAR_RENDER_VERSION"
         old_stamp=$(cat "$(bar_stamp_file "$out")" 2>/dev/null)
         if [ ! -f "$cfg" ] || [ "$stamp" != "$old_stamp" ]; then
             if render_bar_cfg "$out"; then
@@ -360,6 +546,8 @@ reconcile_wallpapers() {
 
 reconcile() {
     sway_state || return 1
+    rescale_on_output_change
+    reconcile_workspace_names
     ensure_awww || true
     reconcile_bars
     drop_stale_bars

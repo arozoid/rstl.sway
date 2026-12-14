@@ -19,6 +19,9 @@ set -u
 
 STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/rstl.sway"
 STATE_FILE="$STATE_DIR/monitors-toggle.tsv"
+# keeps rstl_desktop.sh from renaming workspaces while they are being moved
+# back to their outputs; the timestamp makes a stale marker expire
+HOLD="$STATE_DIR/workspaces.hold"
 
 # ---------- off: snapshot + disable everything ----------
 off() {
@@ -43,6 +46,10 @@ off() {
         exit 0
     fi
 
+    # outputs disappear one by one; without this the supervisor would
+    # adopt the workspaces they shed into the output that is still active
+    printf '%s\n' "$(date +%s)" > "$HOLD"
+
     while IFS="$(printf '\t')" read -r out _mode _scale _ws; do
         case "$out" in
             ""|*[!a-zA-Z0-9_-]*) continue ;;
@@ -56,6 +63,10 @@ off() {
 
 # ---------- on: restore every recorded output ----------
 on() {
+    # refresh the hold: it may have been set when the monitors went off long
+    # ago, and only the restore below needs to be protected now
+    printf '%s\n' "$(date +%s)" > "$HOLD"
+
     while IFS="$(printf '\t')" read -r out mode scale ws; do
         case "$out" in
             ""|*[!a-zA-Z0-9_-]*) continue ;;
@@ -70,7 +81,7 @@ on() {
         fi
     done < "$STATE_FILE"
 
-    rm -f "$STATE_FILE"
+    rm -f "$STATE_FILE" "$HOLD"
 }
 
 if [ -f "$STATE_FILE" ]; then

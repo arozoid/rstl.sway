@@ -393,10 +393,13 @@ dbus-update-activation-environment \
 # ============================================================
 # hand the bars back to the desktop manager, which re-reads the
 # config that was just rendered (a fresh supervisor replaces the
-# one that was running, so it must not inherit the old bar pids)
+# one that was running, so it must not inherit the old bar pids).
+# rstl_desktop.sh sets RSTL_AUTOSCALE_NO_RESTART when it calls us on
+# a hotplug: it is already inside a reconcile pass and will restart
+# the bars itself from the new config.
 # ============================================================
 
-if pgrep -x yambar >/dev/null 2>&1; then
+if [ "${RSTL_AUTOSCALE_NO_RESTART:-0}" != 1 ] && pgrep -x yambar >/dev/null 2>&1; then
     killall -q yambar rstl_desktop.sh 2>/dev/null
     sleep 0.2
     setsid "$DOTFILES_DIR/scripts/rstl_desktop.sh" >/dev/null 2>&1 &

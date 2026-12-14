@@ -178,8 +178,11 @@ some packages are provided through [rstl.repo](https://github.com/arozoid/rstl.r
 | `win+shift+q`             | close window              |
 | `win+hjkl` / arrows       | switch windows            |
 | `win+shift+hjkl` / arrows | move windows              |
-| `win+1-9`                 | switch workspace          |
-| `win+shift+1-9`           | move window to workspace  |
+| `win+1-9`                 | switch workspace on this display |
+| `win+shift+1-9`           | move window to this display's workspace |
+| `win+ctrl+left/right`     | previous/next workspace   |
+| `win+tab`                 | switch to next display (cursor follows) |
+| `win+shift+tab`           | move window to next display |
 | `win+r`                   | resize mode               |
 | `win+lmb`                 | move window               |
 | `win+rmb`                 | resize window             |

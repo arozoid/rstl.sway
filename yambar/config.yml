@@ -30,9 +30,15 @@ bar:
                 - string: {text: "󰃠 {percent}%", foreground: ccccccff}
 
     - label:
-        content: {string: {text: "   "}}
+        content: {string: {text: " "}}
 
     - i3:
+        # rstl_desktop.sh replaces everything between the markers with a
+        # per-output map: a bar shows only "<its-output>:1" ... "<its-output>:9"
+        # and hides the other outputs' workspaces, so each screen appears to
+        # have its own 1-9. What follows is the fallback used when this file
+        # is read directly (without the per-output render).
+        # RSTL_BAR_WORKSPACES_BEGIN
         sort: native
         strip-workspace-numbers: true
         left-spacing: 24 
@@ -45,6 +51,7 @@ bar:
               conditions:
                 focused:
                   string: {text: "{name}", foreground: ffffffff}
+        # RSTL_BAR_WORKSPACES_END
 
   center:
     - clock:
