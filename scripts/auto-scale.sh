@@ -215,6 +215,13 @@ tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
 outfile="$tmpdir/out"
 
+# Games query the compositor's output modes for their refresh rate. When two
+# outputs report slightly different rates (e.g. 60.049 and 59.951 Hz), a game
+# can pick the wrong one and flicker. Align them before sizing anything so the
+# rest of this script scales the modes we actually end up with. A single output
+# (or an alignment that fails) is a no-op.
+"$DOTFILES_DIR/scripts/align-refresh.sh" >/dev/null 2>&1 || true
+
 swaymsg -t get_outputs -r | jq -r '
     .[] |
     [
@@ -234,16 +241,6 @@ max_height=0
 bar_height=0
 bar_font=0
 cursor_size=0
-
-swaymsg -t get_outputs -r | jq -r '
-    .[] |
-    [
-        .name,
-        .current_mode.width,
-        .current_mode.height
-    ] |
-    @tsv
-' > "$outfile"
 
 while IFS="$(printf '\t')" read -r cur_out cur_width cur_height; do
     case "$cur_out" in

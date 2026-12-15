@@ -142,6 +142,11 @@ sway configuration is stored in `sway/`.
 
 custom configuration can be added through additional files in `config.d/`.
 
+on startup and after display hotplugs, `scripts/align-refresh.sh` locks all
+active outputs to a single refresh rate so games cannot pick up a mismatched
+rate from one of two displays and flicker. put a Hz value in `local/refresh`
+to force a specific common rate.
+
 ## programs
 
 additional programs and packages include:
