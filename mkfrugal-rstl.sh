@@ -1028,7 +1028,11 @@ install_as_rustle() {
     as_rustle_dir="$ROOTFS/home/rustle/.config/rstl.sway"
     rm -rf "$as_rustle_dir"
     mkdir -p "$ROOTFS/home/rustle/.config"
-    cp -a "$ROOTFS/root/.config/rstl.sway" "$as_rustle_dir"
+    # root/.config/rstl.sway is a symlink into /etc/skel; copy the target as a
+    # real directory so the recursive chown below reaches it. cp -a alone would
+    # recreate the symlink, leaving the actual files root-owned and making the
+    # installer (run as rustle) fail on chmod/write.
+    cp -aL "$ROOTFS/root/.config/rstl.sway" "$as_rustle_dir"
     chr chown -R rustle:rustle /home/rustle/.config
     printf '%%wheel ALL=(ALL:ALL) NOPASSWD: ALL\n' > "$ROOTFS/etc/sudoers.d/10-installer"
     chmod 440 "$ROOTFS/etc/sudoers.d/10-installer"
@@ -1062,7 +1066,7 @@ case "$flavor" in
         # surface the root-staged desktop config for the rustle login too
         home="$ROOTFS/home/rustle"
         rm -rf "$home/.config/rstl.sway"
-        cp -a "$ROOTFS/root/.config/rstl.sway" "$home/.config/rstl.sway"
+        cp -aL "$ROOTFS/root/.config/rstl.sway" "$home/.config/rstl.sway"
         replicate_symlinks "$ROOTFS/home/rustle"
         chr chown -R rustle:rustle /home/rustle/.config
         printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$ROOTFS/etc/sudoers.d/10-installer"
@@ -1076,7 +1080,7 @@ case "$flavor" in
         # surface the root-staged desktop config for the rustle login too
         home="$ROOTFS/home/rustle"
         rm -rf "$home/.config/rstl.sway"
-        cp -a "$ROOTFS/root/.config/rstl.sway" "$home/.config/rstl.sway"
+        cp -aL "$ROOTFS/root/.config/rstl.sway" "$home/.config/rstl.sway"
         replicate_symlinks "$ROOTFS/home/rustle"
         chr chown -R rustle:rustle /home/rustle/.config
         printf '%%wheel ALL=(ALL:ALL) ALL\n' > "$ROOTFS/etc/sudoers.d/10-installer"
