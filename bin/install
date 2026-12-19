@@ -577,19 +577,21 @@ copy_dotfiles() {
 # and git-ignored: it describes the machine, not the repository.
 write_edition() {
   target="$DOTFILES_DIR/.rstl-edition"
-  if {
-    printf '# written by bin/install, read by bin/update.sh - do not edit\n'
-    printf 'edition=%s\n'   "$EDITION"
-    printf 'program=%s\n'   "$EDITION_PROGRAM"
-    printf 'firefox=%s\n'   "$RSTL_FIREFOX"
-    printf 'distro=%s\n'    "$DISTRO"
-    printf 'init=%s\n'      "$INIT_NAME"
-    printf 'dotfiles=%s\n'  "$DOTFILES_DIR"
-    printf 'packages=%s\n'  "$PKG_LIST"
-    printf 'installed=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)"
-  } > "$target" 2>/dev/null; then
-    ok "edition recorded in ${target} (${EDITION}, ${DISTRO}/${INIT_NAME}, program ${EDITION_PROGRAM})"
-    return 0
+  if { : > "$target"; } 2>/dev/null; then
+    if {
+      printf '# written by bin/install, read by bin/update.sh - do not edit\n'
+      printf 'edition=%s\n'   "$EDITION"
+      printf 'program=%s\n'   "$EDITION_PROGRAM"
+      printf 'firefox=%s\n'   "$RSTL_FIREFOX"
+      printf 'distro=%s\n'    "$DISTRO"
+      printf 'init=%s\n'      "$INIT_NAME"
+      printf 'dotfiles=%s\n'  "$DOTFILES_DIR"
+      printf 'packages=%s\n'  "$PKG_LIST"
+      printf 'installed=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)"
+    } > "$target" 2>/dev/null; then
+      ok "edition recorded in ${target} (${EDITION}, ${DISTRO}/${INIT_NAME}, program ${EDITION_PROGRAM})"
+      return 0
+    fi
   fi
   if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && command -v runuser >/dev/null 2>&1; then
     if runuser -u "$SUDO_USER" -- sh -c 'cat > "$1"' sh "$target" <<EOF
@@ -720,7 +722,7 @@ EOF
     run_sudo install -Dm755 "$DOTFILES_DIR/bin/rstl-tune" /usr/local/bin/rstl-tune
     mkdir -p "$DOTFILES_DIR/local" 2>/dev/null || true
     if [ ! -e "$DOTFILES_DIR/local/default-apps.conf" ]; then
-      if ! : > "$DOTFILES_DIR/local/default-apps.conf" 2>/dev/null; then
+      if ! { : > "$DOTFILES_DIR/local/default-apps.conf"; } 2>/dev/null; then
         if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && command -v runuser >/dev/null 2>&1; then
           runuser -u "$SUDO_USER" -- sh -c ': > "$1"' sh "$DOTFILES_DIR/local/default-apps.conf" 2>/dev/null || true
         else
