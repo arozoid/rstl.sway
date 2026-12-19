@@ -969,8 +969,17 @@ replicate_symlinks() { # $1 = home dir whose $1/.config/rstl.sway is the source
         *)     linklist="$linklist nvim" ;;
     esac
     for d in $linklist; do
-        if [ -e "$cfg/$d" ] && [ ! -e "$DEST/$d" ]; then
-            ln -s "$cfg/$d" "$DEST/$d"
+        [ -e "$cfg/$d" ] || continue
+        if [ -L "$DEST/$d" ]; then
+            # The base rootfs is built under base/<arch>/ and later extracted
+            # into stage/<flavor>-.../, so any absolute target captured during
+            # the base build dangles after relocation. Use a relative target,
+            # which resolves to $cfg/$d in every namespace, and repair links
+            # left behind by an earlier build (an -e check alone treats a
+            # dangling symlink as absent and makes ln -s fail with EEXIST).
+            ln -sfn "rstl.sway/$d" "$DEST/$d"
+        elif [ ! -e "$DEST/$d" ]; then
+            ln -s "rstl.sway/$d" "$DEST/$d"
         fi
     done
     if [ -d "$cfg/portal" ]; then
