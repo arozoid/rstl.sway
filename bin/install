@@ -577,7 +577,7 @@ copy_dotfiles() {
 # and git-ignored: it describes the machine, not the repository.
 write_edition() {
   target="$DOTFILES_DIR/.rstl-edition"
-  if ! {
+  if {
     printf '# written by bin/install, read by bin/update.sh - do not edit\n'
     printf 'edition=%s\n'   "$EDITION"
     printf 'program=%s\n'   "$EDITION_PROGRAM"
@@ -588,10 +588,28 @@ write_edition() {
     printf 'packages=%s\n'  "$PKG_LIST"
     printf 'installed=%s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)"
   } > "$target" 2>/dev/null; then
-    warn "could not write the edition indicator ${target}"
-    return 1
+    ok "edition recorded in ${target} (${EDITION}, ${DISTRO}/${INIT_NAME}, program ${EDITION_PROGRAM})"
+    return 0
   fi
-  ok "edition recorded in ${target} (${EDITION}, ${DISTRO}/${INIT_NAME}, program ${EDITION_PROGRAM})"
+  if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && command -v runuser >/dev/null 2>&1; then
+    if runuser -u "$SUDO_USER" -- sh -c 'cat > "$1"' sh "$target" <<EOF
+# written by bin/install, read by bin/update.sh - do not edit
+edition=$EDITION
+program=$EDITION_PROGRAM
+firefox=$RSTL_FIREFOX
+distro=$DISTRO
+init=$INIT_NAME
+dotfiles=$DOTFILES_DIR
+packages=$PKG_LIST
+installed=$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)
+EOF
+    then
+      ok "edition recorded in ${target} (${EDITION}, ${DISTRO}/${INIT_NAME}, program ${EDITION_PROGRAM})"
+      return 0
+    fi
+  fi
+  warn "could not write the edition indicator ${target} (continuing)"
+  return 0
 }
 
 # combined step header + confirmation prompt
@@ -667,10 +685,14 @@ step_1() {
     ok "copied dotfiles from ${REPO_DIR}"
   fi
   mkdir -p "${DOTFILES_DIR}"
+  # Best effort: these are convenience exec bits on repo files. On some
+  # read-only/owned-by-other-user mounts (or during CI image builds) chmod can
+  # fail with EPERM; do not abort the whole install for that.
   chmod +x "$DOTFILES_DIR"/scripts/*.sh "$DOTFILES_DIR"/bin/*.sh \
         "$DOTFILES_DIR"/ratl/rstl-* 2>/dev/null || true
   chmod +x "$DOTFILES_DIR"/ratl/pages/* 2>/dev/null || true
-  chmod +x "$DOTFILES_DIR"/bin/rstl-tune
+  chmod +x "$DOTFILES_DIR"/bin/rstl-tune 2>/dev/null || \
+    warn "could not chmod $DOTFILES_DIR/bin/rstl-tune (continuing)"
   ok "scripts are executable"
 
   # record which flavor (and program) owns this dotfiles dir; bin/update.sh
@@ -696,8 +718,16 @@ EOF
   if [ -f "$DOTFILES_DIR/bin/rstl" ]; then
     run_sudo install -Dm755 "$DOTFILES_DIR/bin/rstl" /usr/local/bin/rstl
     run_sudo install -Dm755 "$DOTFILES_DIR/bin/rstl-tune" /usr/local/bin/rstl-tune
-    mkdir -p "$DOTFILES_DIR/local"
-    [ -e "$DOTFILES_DIR/local/default-apps.conf" ] || : > "$DOTFILES_DIR/local/default-apps.conf"
+    mkdir -p "$DOTFILES_DIR/local" 2>/dev/null || true
+    if [ ! -e "$DOTFILES_DIR/local/default-apps.conf" ]; then
+      if ! : > "$DOTFILES_DIR/local/default-apps.conf" 2>/dev/null; then
+        if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && command -v runuser >/dev/null 2>&1; then
+          runuser -u "$SUDO_USER" -- sh -c ': > "$1"' sh "$DOTFILES_DIR/local/default-apps.conf" 2>/dev/null || true
+        else
+          warn "could not create $DOTFILES_DIR/local/default-apps.conf (continuing)"
+        fi
+      fi
+    fi
     ok "installed rstl-tune and the deprecated rstl compatibility command"
   fi
 }
