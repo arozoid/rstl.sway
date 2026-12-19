@@ -45,8 +45,12 @@ compression_out="${3:-gz}"
 
 # decide between downloading the skeleton initrd or using a local file
 if [ "$1" = "latest" ]; then
-	url="https://gitlab.com/firstrib/firstrib/-/raw/master/latest/build_system/initrd-latest.gz"
-	echo "[*] downloading skeleton initrd from FirstRib ..."
+	# Upstream gitlab.com/firstrib/firstrib is gone (raw URLs 403 to sign-in).
+	# The same skeleton is mirrored as a Git LFS object in arozoid/firstrib_backup;
+	# media.githubusercontent.com serves the real bytes (raw.githubusercontent.com
+	# would only return the LFS pointer).
+	url="https://media.githubusercontent.com/media/arozoid/firstrib_backup/main/initrd.gz"
+	echo "[*] downloading skeleton initrd from FirstRib mirror ..."
 	wget -c "$url" || { echo "download failed"; exit 1; }
 	initramfs="initrd-latest.gz"
 	initrd="initrd-latest"

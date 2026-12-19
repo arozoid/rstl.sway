@@ -302,14 +302,21 @@ case "$flavor" in
     *) die "unknown flavor: $flavor (use install, minstall, binstall or rstl-inst)" ;;
 esac
 
+# The upstream gitlab.com/firstrib/firstrib project no longer exists: its raw
+# URLs now redirect to /users/sign_in (HTTP 403) and the GitLab API returns
+# 404. The identical FirstRib assets are mirrored as Git LFS objects in
+# arozoid/firstrib_backup; GitHub's media host serves the real bytes (a plain
+# raw.githubusercontent.com URL would only return the LFS pointer).
+firstrib_mirror="https://media.githubusercontent.com/media/arozoid/firstrib_backup/main"
+
 # ---------------------------------------------------------------------------
 # vdpup huge-kernel asset fetch (shared by --kernel vdpup builds and the
 # standalone --fetch-vdpup mode used to wire a vdpup variant onto an existing
 # rebuild's compressed rootfs without a full second build)
 # ---------------------------------------------------------------------------
 fetch_vdpup_assets() {
-    vdpup_base="https://gitlab.com/firstrib/firstrib/-/raw/master/latest/build_system/huge_kernels/kernel_usrmerge_default"
-    vdpup_initrd_url="https://gitlab.com/firstrib/firstrib/-/raw/master/latest/build_system/initrd-latest.gz"
+    vdpup_base="$firstrib_mirror"
+    vdpup_initrd_url="$firstrib_mirror/initrd.gz"
     mkdir -p "$cache"
     _fetch_vdpup() {
         for spec in \
@@ -375,7 +382,7 @@ fi
 build_rstl_initrd() {
     rstl_initrd_stamp="$cache/.rstl-initrd.src"
     rstl_skeleton="$cache/first-rib-initrd.gz"
-    rstl_skeleton_url="https://gitlab.com/firstrib/firstrib/-/raw/master/latest/build_system/initrd-latest.gz"
+    rstl_skeleton_url="$firstrib_mirror/initrd.gz"
     if [ -s "$rstl_skeleton" ]; then
         # Refresh conditionally so an upstream initrd change invalidates the
         # generated cache while unchanged builds transfer no payload.
@@ -1381,7 +1388,7 @@ else
     mkdir -p "$cache"
     if [ ! -s "$cache/01firmware.sfs" ]; then
         info "fetching huge-kernel firmware (cached at $cache)"
-        fw_url="https://gitlab.com/firstrib/firstrib/-/raw/master/latest/build_system/huge_kernels/kernel_usrmerge_default/01firmware.sfs"
+        fw_url="$firstrib_mirror/01firmware.sfs"
         fetch_fw() {
             [ -s "$cache/01firmware.sfs" ] && return 0
             if command -v curl >/dev/null 2>&1; then
