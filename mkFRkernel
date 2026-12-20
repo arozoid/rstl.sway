@@ -51,7 +51,10 @@ if [ "$1" = "latest" ]; then
 	# would only return the LFS pointer).
 	url="https://media.githubusercontent.com/media/arozoid/firstrib_backup/main/initrd.gz"
 	echo "[*] downloading skeleton initrd from FirstRib mirror ..."
-	wget -c "$url" || { echo "download failed"; exit 1; }
+	# The mirror's URL basename is initrd.gz, but the rest of this script uses
+	# the stable local name initrd-latest.gz. Set it explicitly so wget does not
+	# leave us with a downloaded file that the decompressor cannot find.
+	wget -c -O initrd-latest.gz "$url" || { echo "download failed"; exit 1; }
 	initramfs="initrd-latest.gz"
 	initrd="initrd-latest"
 else

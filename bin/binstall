@@ -311,6 +311,44 @@ install_or_fallback() {
     fi
 }
 
+# ensure_rstl_repo CONF - add or repair the [rstl-repo] block. Both the DB
+# and every package are published as GitHub Release assets; the old Pages
+# endpoint only served the DB, so pacman got HTTP 404 for each package.
+# Returns 0 when the file changed (caller must sync), 1 when already correct.
+ensure_rstl_repo() {
+    conf="$1"
+    server="https://github.com/arozoid/rstl.repo/releases/latest/download"
+    tmp="$(mktemp)"
+    awk -v s="$server" '
+        BEGIN { in_rstl=0; found=0 }
+        /^[[:space:]]*\[rstl-repo\]/ {
+            print "[rstl-repo]"
+            print "SigLevel = Optional TrustAll"
+            print "Server = " s
+            in_rstl=1; found=1
+            next
+        }
+        /^[[:space:]]*\[/ { in_rstl=0 }
+        in_rstl { next }
+        { print }
+        END {
+            if (!found) {
+                print ""
+                print "[rstl-repo]"
+                print "SigLevel = Optional TrustAll"
+                print "Server = " s
+            }
+        }
+    ' "$conf" > "$tmp" || { rm -f "$tmp"; return 2; }
+    if [ "$(cat "$conf" 2>/dev/null)" = "$(cat "$tmp")" ]; then
+        rm -f "$tmp"
+        return 1
+    fi
+    run_sudo cp "$tmp" "$conf" || { rm -f "$tmp"; return 2; }
+    rm -f "$tmp"
+    return 0
+}
+
 # add rstl.repo to dnf (fedora/ endpoint)
 add_fedora_repo() {
     conf="/etc/yum.repos.d/rstl.repo"
@@ -423,7 +461,7 @@ xbps_map_pkg() {
 # add rstl.repo to xbps (void/ endpoint)
 add_void_repo() {
     conf="/etc/xbps.d/0-rstl.conf"
-    repo_line="repository=https://arozoid.github.io/rstl.repo/void"
+    repo_line="repository=https://github.com/arozoid/rstl.repo/releases/latest/download"
     if [ -f "$conf" ] && grep -qxF "$repo_line" "$conf"; then
         printf 'y\n' | run_sudo xbps-install -S -y >/dev/null 2>&1 || true
         return 0
@@ -727,9 +765,7 @@ step_2() {
     arch|artix)
         conf="/etc/pacman.conf"
         repo_changed=0
-        if ! grep -qF "[rstl-repo]" "$conf" 2>/dev/null; then
-            printf '\n[rstl-repo]\nSigLevel = Optional TrustAll\nServer = https://arozoid.github.io/rstl.repo/arch/\n' \
-                | run_sudo tee -a "$conf" >/dev/null
+        if ensure_rstl_repo "$conf"; then
             repo_changed=1
         fi
 

@@ -764,20 +764,32 @@ jobs:
           )"
           gh release edit "$RELEASE_TAG" --notes "$notes"
 
-          if [ "$BASE_RESULT" = success ] && [ "$ISO_RESULT" = success ]; then
-            release_rows="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
-              --jq '.[] | select(.draft == false) | select(.tag_name | test("^[0-9]{8}-[0-9]+$")) | [.created_at, .tag_name] | @tsv' \
-              | LC_ALL=C sort -r)"
-            mapfile -t releases <<< "$release_rows"
-            if [ "${#releases[@]}" -gt 3 ]; then
-              for row in "${releases[@]:3}"; do
-                old_tag="${row#*$'\t'}"
-                echo "Deleting old ISO release $old_tag"
-                gh release delete "$old_tag" --yes --cleanup-tag
-              done
+          # Failed runs leave a small, incomplete release (the two ISO assets
+          # uploaded by the first worker before the matrix failed). Remove all
+          # such releases first, even when this run also failed.
+          release_rows="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.draft == false) | select(.tag_name | test("^[0-9]{8}-[0-9]+$")) | [.created_at, .tag_name, (.assets | length)] | @tsv' \
+            | LC_ALL=C sort -r)"
+          mapfile -t releases <<< "$release_rows"
+          kept=()
+          for row in "${releases[@]}"; do
+            old_tag="$(cut -f2 <<< "$row")"
+            asset_count="$(cut -f3 <<< "$row")"
+            if [ "$asset_count" = 2 ]; then
+              echo "Deleting incomplete failed ISO release $old_tag ($asset_count assets)"
+              gh release delete "$old_tag" --yes --cleanup-tag
             else
-              echo "Found ${#releases[@]} ISO releases; nothing to prune"
+              kept+=("$row")
             fi
-          else
-            echo "Skipping release pruning because the ISO build did not fully succeed"
-          fi
+          done
+
+          # The filtered list remains newest first. Delete from its tail until
+          # at most three completed releases remain.
+          while [ "${#kept[@]}" -gt 3 ]; do
+            row="${kept[-1]}"
+            old_tag="$(cut -f2 <<< "$row")"
+            echo "Deleting oldest ISO release $old_tag"
+            gh release delete "$old_tag" --yes --cleanup-tag
+            unset 'kept[-1]'
+          done
+          echo "Kept ${#kept[@]} ISO releases"
