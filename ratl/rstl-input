@@ -173,10 +173,6 @@ children=$(jq -n \
     --argjson scroll_method_selected "$scroll_method_selected" \
     --argjson tap_button_map_selected "$tap_button_map_selected" \
     '[
-        {
-            type: "label",
-            text: ("Device: " + $name + "  [" + $type + "]")
-        },
         if $type == "keyboard" then
             {
                 type: "text",
@@ -323,17 +319,25 @@ children=$(jq -n \
     ]')
 
 dialog=$(jq -n \
-    --arg title "Input: $name" \
+    --arg title "Input Devices" \
+    --arg name "$name" \
+    --arg type "$type" \
     --argjson children "$children" \
     '{
         title: $title,
-        width: 88,
+        width: "70%",
         min_width: 60,
         max_width: 100,
-        children: $children,
+        padding: 0,
+        gap: 0,
+        buttons_align: "right",
+        children: ([
+            { type:"label", text:("Configure " + $name + " (" + $type + ")."), style:{dim:true} },
+            { type:"box", title:("Device: " + $name), padding:0, gap:0, children: $children }
+        ]),
         buttons: [
-            { label: "Apply", action: "submit", kind: "primary" },
-            { label: "Cancel", action: "cancel" }
+            { label: "Cancel", action: "cancel" },
+            { label: "Apply", action: "submit", kind: "primary" }
         ]
     }')
 

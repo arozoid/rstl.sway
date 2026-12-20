@@ -127,7 +127,8 @@ transform_selected=$(printf '%s' "$transforms" | jq --arg current "$current_tran
     (map(.value) | index($current)) // 0')
 
 dialog=$(jq -n \
-    --arg title "Display: $output" \
+    --arg title "Display & Monitor" \
+    --arg output "$output" \
     --argjson modes "$modes" \
     --argjson mode_selected "$mode_selected" \
     --argjson scales "$scales" \
@@ -136,44 +137,64 @@ dialog=$(jq -n \
     --argjson transform_selected "$transform_selected" \
     '{
         title: $title,
-        width: 82,
-        min_width: 60,
-        max_width: 100,
+        width: "66%",
+        min_width: 58,
+        max_width: 90,
+        padding: 0,
+        gap: 0,
+        buttons_align: "right",
         children: [
             {
                 type: "label",
-                text: ("Settings for " + $title)
+                text: ("Configure display settings for " + $output + "."),
+                style: { dim: true }
             },
             {
-                type: "select",
-                id: "mode",
-                label: "Resolution / refresh",
-                options: $modes,
-                selected: $mode_selected
-            },
-            {
-                type: "select",
-                id: "scale",
-                label: "Scale",
-                options: $scales,
-                selected: $scale_selected
-            },
-            {
-                type: "select",
-                id: "transform",
-                label: "Rotation",
-                options: $transforms,
-                selected: $transform_selected
+                type: "box",
+                title: ("Output: " + $output),
+                padding: 0,
+                gap: 0,
+                children: [
+                    {
+                        type: "grid",
+                        columns: 2,
+                        column_gap: 2,
+                        row_gap: 0,
+                        children: [
+                            {
+                                type: "select",
+                                id: "mode",
+                                label: "Resolution / Refresh rate",
+                                options: $modes,
+                                selected: $mode_selected
+                            },
+                            {
+                                type: "select",
+                                id: "scale",
+                                label: "Scale",
+                                options: $scales,
+                                selected: $scale_selected
+                            },
+                            {
+                                type: "select",
+                                id: "transform",
+                                label: "Orientation",
+                                options: $transforms,
+                                selected: $transform_selected
+                            }
+                        ]
+                    }
+                ]
             },
             {
                 type: "label",
-                text: "Applied now and saved in local/display.conf.",
+                text: "Applied immediately and saved to local/display.conf.",
                 style: { dim: true }
             }
         ],
         buttons: [
-            { label: "Apply", action: "submit", kind: "primary" },
-            { label: "Cancel", action: "cancel" }
+            { label: "Cancel", action: "cancel" },
+            { label: "Apply", action: "submit", kind: "primary" }
         ]
     }')
 

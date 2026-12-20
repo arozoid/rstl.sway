@@ -52,7 +52,7 @@ fi
 target_options=$(printf '%s' "$output_options" | jq '
     [{ label: "All outputs", value: "__all__" }] + .')
 
-result=$(ratl_select "Wallpaper" "Apply to" "$target_options" 0) || exit 0
+result=$(ratl_select "Wallpaper" "Apply wallpaper to" "$target_options" 0) || exit 0
 target=$(printf '%s' "$result" | jq -r '.values.choice // empty')
 [ -n "$target" ] || exit 0
 if [ "$target" != "__all__" ]; then
@@ -73,7 +73,7 @@ wallpaper_options=$(printf '%s' "$paths_json" | jq '
         value: $path
     })')
 
-result=$(ratl_select "Wallpaper" "Image" "$wallpaper_options" 0) || exit 0
+result=$(ratl_select "Wallpaper" "Choose an image" "$wallpaper_options" 0) || exit 0
 wallpaper=$(printf '%s' "$result" | jq -r '.values.choice // empty')
 [ -n "$wallpaper" ] || exit 0
 [ -f "$wallpaper" ] || settings_die "wallpaper disappeared: $wallpaper"
@@ -81,52 +81,87 @@ wallpaper=$(printf '%s' "$result" | jq -r '.values.choice // empty')
 images=false
 ratl_supports_images && images=true
 preview=$(jq -n \
-    --arg title "Wallpaper preview" \
+    --arg title "Wallpaper" \
     --arg path "$wallpaper" \
+    --arg name "$(basename "$wallpaper")" \
+    --arg target "$target" \
     --argjson images "$images" \
     '{
         title: $title,
-        width: 94,
-        min_width: 60,
-        max_width: 100,
+        width: "76%",
+        min_width: 64,
+        max_width: 110,
+        padding: 0,
+        gap: 0,
+        buttons_align: "right",
         children: [
+            { type:"label", text:"Preview and apply a wallpaper to your desktop.", style:{dim:true} },
             {
-                type: "label",
-                text: ("Preview: " + ($path | split("/") | .[-1]))
+                type:"row",
+                gap:0,
+                children:[
+                    {
+                        type:"box",
+                        title:"Preview",
+                        padding:0,
+                        gap:0,
+                        children:[
+                            if $images then
+                                {
+                                    type: "image",
+                                    path: $path,
+                                    height: 14,
+                                    width: "100%",
+                                    fit: "contain",
+                                    align: "center",
+                                    valign: "center",
+                                    alt: "Wallpaper preview"
+                                }
+                            else
+                                {
+                                    type: "label",
+                                    text: "Image preview needs a ratl build with image support; the wallpaper can still be applied.",
+                                    style: { dim: true }
+                                }
+                            end
+                        ]
+                    },
+                    {
+                        type:"box",
+                        title:"Details",
+                        width: 30,
+                        padding:0,
+                        gap:0,
+                        children:[
+                            {type:"label", text:"File", style:{bold:true}},
+                            {type:"label", text:$name, style:{dim:true}},
+                            {type:"label", text:"Apply to", style:{bold:true}},
+                            {type:"label", text:(if $target == "__all__" then "All outputs" else $target end), style:{dim:true}},
+                            {type:"separator"},
+                            {type:"label", text:"Path", style:{bold:true}},
+                            {type:"label", text:$path, style:{dim:true}}
+                        ]
+                    }
+                ]
             },
-            if $images then
-                {
-                    type: "image",
-                    path: $path,
-                    height: 16,
-                    width: "100%",
-                    fit: "contain",
-                    align: "center",
-                    valign: "center",
-                    alt: "Wallpaper preview"
-                }
-            else
-                {
-                    type: "label",
-                    text: "Image preview needs a ratl build with image support; the wallpaper can still be applied.",
-                    style: { dim: true }
-                }
-            end,
             {
-                type: "label",
-                text: $path,
-                style: { dim: true }
-            },
-            {
-                type: "text",
-                id: "color",
-                label: "Solid colour instead (0xRRGGBBAA, optional)",
-                placeholder: "leave empty to use the image"
+                type:"box",
+                title:"Solid colour (optional)",
+                padding:0,
+                gap:0,
+                children:[
+                    {
+                        type: "text",
+                        id: "color",
+                        label: "Use a solid colour instead (0xRRGGBBAA)",
+                        placeholder: "leave empty to use the image"
+                    }
+                ]
             }
         ],
         buttons: [
-            { label: "Apply", action: "submit", kind: "primary" },
-            { label: "Cancel", action: "cancel" }
+            { label: "Cancel", action: "cancel" },
+            { label: "Apply", action: "submit", kind: "primary" }
         ]
     }')
 

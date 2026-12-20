@@ -150,38 +150,31 @@ else
 fi
 
 dialog=$(jq -n \
-    --arg title "$title" \
+    --arg title "Keyboard Shortcuts" \
     --arg hint "$hint" \
     --arg binding "$old_current" \
     --arg command "$old_command" \
+    --arg mode "$title" \
     '{
         title: $title,
-        width: 92,
+        width: "70%",
         min_width: 60,
         max_width: 100,
+        padding: 0,
+        gap: 0,
+        buttons_align: "right",
         children: [
-            { type: "label", text: $hint },
-            {
-                type: "text",
-                id: "binding",
-                label: "Key binding (for example $mod+Shift+x)",
-                value: $binding
-            },
-            {
-                type: "text",
-                id: "command",
-                label: "Command",
-                value: $command
-            },
-            {
-                type: "label",
-                text: "Saved in local/keys.conf and applied with swaymsg reload.",
-                style: { dim: true }
-            }
+            { type: "label", text: "Edit Sway key bindings. Changes are validated and reloaded.", style: { dim: true } },
+            { type: "box", title: $mode, padding: 0, gap: 0, children: [
+                { type: "label", text: $hint, style: { dim: true } },
+                { type: "text", id: "binding", label: "Key binding (for example $mod+Shift+x)", value: $binding },
+                { type: "text", id: "command", label: "Command", value: $command }
+            ]},
+            { type: "label", text: "Saved in local/keys.conf and applied with swaymsg reload.", style: { dim: true } }
         ],
         buttons: [
-            { label: "Apply", action: "submit", kind: "primary" },
-            { label: "Cancel", action: "cancel" }
+            { label: "Cancel", action: "cancel" },
+            { label: "Apply", action: "submit", kind: "primary" }
         ]
     }')
 

@@ -217,17 +217,23 @@ children=$(jq -n \
     ]')
 
 dialog=$(jq -n \
-    --arg title "Power management" \
+    --arg title "Power Management" \
     --argjson children "$children" \
     '{
         title: $title,
-        width: 82,
-        min_width: 60,
-        max_width: 100,
-        children: $children,
+        width: "66%",
+        min_width: 58,
+        max_width: 94,
+        padding: 0,
+        gap: 0,
+        buttons_align: "right",
+        children: ([
+            { type:"label", text:"Configure idle behavior, lid actions, and power profile.", style:{dim:true} },
+            { type:"box", title:"Settings", padding:0, gap:0, children: $children }
+        ]),
         buttons: [
-            { label: "Apply", action: "submit", kind: "primary" },
-            { label: "Cancel", action: "cancel" }
+            { label: "Cancel", action: "cancel" },
+            { label: "Apply", action: "submit", kind: "primary" }
         ]
     }')
 

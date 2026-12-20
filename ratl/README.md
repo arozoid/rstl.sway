@@ -1,18 +1,46 @@
-# ratl settings pages
+# ratl settings
 
-`bin/rstl-tune` opens the `ratl` settings interface, with the available categories listed in a dark green sidebar. Moving through the list previews each category; pressing Enter opens the selected page. Settings within a page can be changed using the usual keyboard and mouse controls.
+`rstl-tune` is the settings control panel for rstl.sway. It uses ratl 0.6+
+dialogs (theme preset + overrides, row/column layout, flex spacers) and is
+designed as a compact, keyboard-first, single-page TUI.
+
+## Design
+
+- Single-page hub: all settings are listed in one continuous, searchable view
+  (no sidebar, tabs, or nested category pages).
+- Sectioned by domain in the list (`display / ...`, `input / ...`, `power / ...`, `system / ...`).
+- Keyboard-first: `Up/Down` move, `Enter` open, `/` search/filter, `Esc` close.
+- Compact layout: minimal padding/gaps, inline labels/values, consistent controls.
+
+Note: individual setting editors open as focused dialogs because ratl is a
+declarative dialog runner and each page has apply/validation logic in shell.
+The hub itself stays a single control panel (not an app-navigation tree).
+
+## Usage
+
+```sh
+bin/rstl-tune                 # open settings control panel
+bin/rstl-tune display         # open a setting page directly
+```
+
+## Pages
 
 | script | what it changes |
 | --- | --- |
-| `rstl-settings` | older settings menu, kept for existing shortcuts |
-| `rstl-display` | output mode, scale and transform |
-| `rstl-wallpaper` | wallpaper and solid colour, applied per output or across all outputs |
-| `rstl-input` | keyboard layout and repeat rate, plus pointer and touchpad settings |
-| `rstl-keys` | top-level Sway keybindings and additional shortcuts |
-| `rstl-power` | lock, blank and suspend timers, lid action and power profile |
-| `rstl-changes` | merge a FRUGAL RAM overlay into the persistent profile |
-| `pages/<category>` | standalone launcher for each settings category |
+| `rstl-display` | output mode, scale and orientation (applies now + saves to `local/display.conf`) |
+| `rstl-wallpaper` | wallpaper image/solid color per output or all outputs (with preview) |
+| `rstl-input` | keyboard layout/repeat, pointer/touchpad settings |
+| `rstl-keys` | top-level Sway keybindings (saved to `local/keys.conf`, validated + reloaded) |
+| `rstl-power` | idle timers, lid action, power profile |
+| `rstl-changes` | merge FRUGAL RAM overlay into persistent profile |
+| `pages/<category>` | standalone category launchers (brightness, appearance, apps, etc.) |
 
-`lib.sh` holds the shared bits used across the pages: Ratl's theme, terminal checks, dialog wrappers and system helpers. The smaller launchers under `pages/` use `pages-common.sh` for their common setup. Display, input, keybind, power and wallpaper each have their own scripts instead.
+## Shared helpers
 
-The installers copy this directory alongside the settings scripts. Anything generated for an individual user goes in `../local/`; the installers leave that directory untouched.
+`lib.sh` provides shared helpers:
+- terminal/TTY checks
+- `ratl_run` wrapper (injects rstl theme preset/overrides, symbols, default gap/buttons alignment)
+- common dialogs (`ratl_select`, `ratl_message`, `ratl_confirm`)
+- system helpers (sway/jq/rsync checks, atomic writes, validation)
+
+All dialogs go through `ratl_run`, which passes YAML via `ratl --yaml`.

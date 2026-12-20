@@ -132,7 +132,7 @@ profile_valid() {
         return 1
 }
 
-candidate_file=$(mktemp) || fail "Save RAM changes" "cannot create a temporary file"
+candidate_file=$(mktemp) || fail "Save RAM Changes" "cannot create a temporary file"
 trap 'rm -f "$candidate_file"' EXIT HUP INT TERM
 
 add_candidate() {
@@ -192,24 +192,24 @@ done
 
 candidates=$(awk '!seen[$0]++' "$candidate_file")
 if [ -z "$candidates" ]; then
-    fail "Save RAM changes" \
+    fail "Save RAM Changes" \
         "No persistent FRUGAL profile was found. Pass FRUGAL_DIR=/path/to/FRUGALS/profile or install linux-cachyos-frugal so it records the profile."
 fi
 
 source=$(overlay_upperdir)
 if [ -z "$source" ]; then
-    fail "Save RAM changes" \
+    fail "Save RAM Changes" \
         "The root filesystem is not an overlay, so there are no FRUGAL changes to merge."
 fi
 if ! is_ram_upper "$source"; then
-    fail "Save RAM changes" \
+    fail "Save RAM Changes" \
         "Changes are already on real storage ($source); nothing needs merging."
 fi
-[ -d "$source" ] || fail "Save RAM changes" "RAM overlay directory not found: $source"
+[ -d "$source" ] || fail "Save RAM Changes" "RAM overlay directory not found: $source"
 
 entries=$(find "$source" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
 if [ "$entries" -eq 0 ]; then
-    fail "Save RAM changes" "The RAM overlay is empty; there is nothing to save."
+    fail "Save RAM Changes" "The RAM overlay is empty; there is nothing to save."
 fi
 
 # Prefer the profile whose basename matches w_bootfrom (for example
@@ -234,17 +234,17 @@ elif [ "$ASSUME_YES" -eq 1 ] || [ "${DRY_RUN:-0}" = 1 ]; then
 else
     options=$(printf '%s\n' "$candidates" |
         jq -R -s 'split("\n") | map(select(length > 0)) | map({ label: ., value: . })')
-    result=$(ratl_select "Save RAM changes" "Persistent FRUGAL profile" "$options" "$selected") ||
+    result=$(ratl_select "Save RAM Changes" "Persistent FRUGAL profile" "$options" "$selected") ||
         exit 0
     target=$(printf '%s' "$result" | jq -r '.values.choice // empty')
     [ -n "$target" ] || exit 0
 fi
 
-profile_valid "$target" || fail "Save RAM changes" "Not a FRUGAL profile: $target"
+profile_valid "$target" || fail "Save RAM Changes" "Not a FRUGAL profile: $target"
 target_upper="$target/upper_changes"
 case "$target_upper" in
     "$source" | "$source"/*)
-        fail "Save RAM changes" "The target is inside the RAM overlay; choose a profile on real storage."
+        fail "Save RAM Changes" "The target is inside the RAM overlay; choose a profile on real storage."
         ;;
 esac
 
@@ -253,7 +253,7 @@ source_kb=$(du -sk "$source" 2>/dev/null | awk '{ print $1 }')
 free_kb=$(df -Pk "$target" 2>/dev/null | awk 'NR == 2 { print $4 }')
 [ -n "$free_kb" ] || free_kb=0
 if [ "$free_kb" -gt 0 ] && [ "$source_kb" -gt "$free_kb" ]; then
-    fail "Save RAM changes" \
+    fail "Save RAM Changes" \
         "Not enough space in $target: the RAM overlay needs $(human_kb "$source_kb"), only $(human_kb "$free_kb") is free."
 fi
 
@@ -264,7 +264,7 @@ Free space: $(human_kb "$free_kb")
 The RAM copy is left untouched. Reboot with w_changes=media (or without w_changes=RAM*) to boot from the merged profile."
 
 if [ "$ASSUME_YES" -eq 0 ] && [ "${DRY_RUN:-0}" != 1 ]; then
-    ratl_confirm "Save RAM changes" "$summary" "Merge" || exit 0
+    ratl_confirm "Save RAM Changes" "$summary" "Merge" || exit 0
 fi
 
 if [ "${DRY_RUN:-0}" = 1 ]; then
@@ -276,10 +276,10 @@ if [ "${DRY_RUN:-0}" = 1 ]; then
 fi
 
 run_sudo mkdir -p "$target_upper" ||
-    fail "Save RAM changes" "Cannot create $target_upper."
+    fail "Save RAM Changes" "Cannot create $target_upper."
 if ! run_sudo rsync -aHAX --numeric-ids --force --info=progress2 \
     "$source"/ "$target_upper"/; then
-    fail "Save RAM changes" \
+    fail "Save RAM Changes" \
         "rsync failed. The RAM copy is still at $source; fix the error and rerun."
 fi
 run_sudo sync || true

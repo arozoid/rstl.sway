@@ -207,19 +207,17 @@ drop a file of your own next to them (`50-mine.conf`), and reload with
 win+shift+c. `sway -C -c ~/.config/sway/config` checks a config without
 starting a session.
 
-win+comma opens the old ratl settings menu (`rstl rstl-settings` from a
-terminal). these tools are deprecated: they are no longer listed in the `rstl`
-picker and will be replaced by a new settings suite, but they still run by
-name. the display, wallpaper, input, keyboard-shortcut and power dialogs write
-generated overrides to `~/.config/rstl.sway/local/`, which `sway/config`
-includes after `sway/config.d/`. the installers leave `local/` alone, so those
-changes survive updates; delete a generated file to return to the repository
-default. the files are git-ignored except for `local/README.md`.
+win+comma opens `rstl-tune`, the centered Ratl settings picker. The `rstl`
+entry in `rstl-pick` opens the same menu. Search with `/`, move with Up/Down,
+open a category with Enter, and return from a form with Esc. The display,
+wallpaper, input, keyboard-shortcut and power forms write generated overrides
+to `~/.config/rstl.sway/local/`, which `sway/config` includes after
+`sway/config.d/`. The installers leave `local/` alone, so those changes survive
+updates; delete a generated file to return to the repository default. The
+files are git-ignored except for `local/README.md`.
 
-the dialogs live in `ratl/`; `bin/rstl` still resolves a bare name there, but
-the picker only lists `bin/`. they use a forest-green theme, and each select
-shows a scrolling list of up to eight choices instead of only the current
-value.
+The forms live in `ratl/` and share a forest-green theme. Select controls show
+a scrolling list of up to eight choices.
 
 `rstl rstl-changes` handles FRUGAL's `w_changes=RAM0`, `RAM1` and `RAM2` modes:
 it finds `/mnt/layers/RAM/upper_changes`, locates the persistent profile, and

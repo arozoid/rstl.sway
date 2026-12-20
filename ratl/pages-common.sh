@@ -28,7 +28,7 @@ brightness_page() {
         ratl_message "Brightness" "The active backlight reported an invalid level."
         return 1
     fi
-    dialog=$(jq -n --argjson value "$current" --argjson maximum "$maximum" '{title:"Brightness",width:72,children:[{type:"label",text:"Set the active backlight level."},{type:"slider",id:"level",label:"Brightness",min:0,max:$maximum,step:1,value:$value}],buttons:[{label:"Apply",action:"submit",kind:"primary"},{label:"Cancel",action:"cancel"}]}')
+    dialog=$(jq -n --argjson value "$current" --argjson maximum "$maximum" '{title:"Brightness",width:"58%",min_width:50,max_width:76,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Adjust the active backlight level.",style:{dim:true}},{type:"box",title:"Display Brightness",padding:0,gap:0,children:[{type:"slider",id:"level",label:"Brightness",min:0,max:$maximum,step:1,value:$value}]}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     value=$(printf '%s' "$result" | jq -er '.values.level')
     case "$value" in ''|*[!0-9]*) return 1 ;; esac
@@ -62,7 +62,7 @@ appearance_page() {
     size=$(sed -nE 's/^[^#]*xcursor_theme[[:space:]]+[^[:space:]]+[[:space:]]+([0-9]+).*/\1/p' "$cursor_file" | head -n1)
     [ -n "$current" ] || current=Notwaita-Gray; [ -n "$size" ] || size=25
     selected=$(printf '%s' "$themes" | jq --arg current "$current" 'map(.value)|index($current) // 0')
-    dialog=$(jq -n --argjson options "$themes" --argjson selected "$selected" --argjson size "$size" '{title:"Cursor theme",width:72,children:[{type:"select",id:"theme",label:"Theme",options:$options,selected:$selected},{type:"slider",id:"size",label:"Size",min:8,max:96,step:2,value:$size}],buttons:[{label:"Apply",action:"submit",kind:"primary"},{label:"Cancel",action:"cancel"}]}')
+    dialog=$(jq -n --argjson options "$themes" --argjson selected "$selected" --argjson size "$size" '{title:"Cursor Theme",width:"62%",min_width:54,max_width:84,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Choose the cursor theme and size used by Sway.",style:{dim:true}},{type:"box",title:"Cursor",padding:0,gap:0,children:[{type:"grid",columns:2,column_gap:2,row_gap:0,children:[{type:"select",id:"theme",label:"Theme",options:$options,selected:$selected},{type:"slider",id:"size",label:"Size",min:8,max:96,step:2,value:$size}]}]}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     theme=$(printf '%s' "$result" | jq -r '.values.theme // empty'); size=$(printf '%s' "$result" | jq -r '.values.size // 24')
     valid_line "$theme" || return 1
@@ -80,7 +80,7 @@ apps_page() {
         term=$(sed -n 's/^set \$term //p' "$RSTL_LOCAL_DIR/default-apps.conf" | head -n1)
         launcher=$(sed -n 's/^set \$menu //p' "$RSTL_LOCAL_DIR/default-apps.conf" | head -n1)
     }
-    dialog=$(jq -n --arg term "$term" --arg launcher "$launcher" '{title:"Default apps",width:84,children:[{type:"text",id:"term",label:"Terminal command",value:$term},{type:"text",id:"launcher",label:"Application launcher command",value:$launcher},{type:"label",text:"Sway defaults live in config.d/05-default-apps.conf; personal choices are kept in local/."}],buttons:[{label:"Apply",action:"submit",kind:"primary"},{label:"Cancel",action:"cancel"}]}')
+    dialog=$(jq -n --arg term "$term" --arg launcher "$launcher" '{title:"Default Apps",width:"68%",min_width:58,max_width:92,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Set the commands Sway uses for common actions.",style:{dim:true}},{type:"box",title:"Applications",padding:0,gap:0,children:[{type:"text",id:"term",label:"Terminal command",value:$term},{type:"text",id:"launcher",label:"Application launcher command",value:$launcher}]},{type:"label",text:"Saved to local/default-apps.conf (overrides config.d defaults).",style:{dim:true}}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     term=$(printf '%s' "$result" | jq -r '.values.term // empty'); launcher=$(printf '%s' "$result" | jq -r '.values.launcher // empty')
     valid_line "$term" && valid_line "$launcher" || { ratl_message "Default apps" "Commands cannot be empty or contain shell control characters."; return 1; }
@@ -107,7 +107,7 @@ autostart_page() {
         swaymsg reload >/dev/null 2>&1 || true
         return 0
     fi
-    dialog=$(jq -n '{title:"Autostart",width:84,children:[{type:"text",id:"command",label:"Command",placeholder:"example: blueman-applet"},{type:"checkbox",id:"always",label:"Restart it on every Sway reload",checked:false}],buttons:[{label:"Add",action:"submit",kind:"primary"},{label:"Cancel",action:"cancel"}]}')
+    dialog=$(jq -n '{title:"Autostart",width:"68%",min_width:58,max_width:92,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Add a command to run when your session starts.",style:{dim:true}},{type:"box",title:"New Autostart Entry",padding:0,gap:0,children:[{type:"text",id:"command",label:"Command",placeholder:"example: blueman-applet"},{type:"checkbox",id:"always",label:"Restart it on every Sway reload",checked:false}]}],buttons:[{label:"Cancel",action:"cancel"},{label:"Add",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     command=$(printf '%s' "$result" | jq -r '.values.command // empty'); [ -n "$command" ] || return 0
     valid_line "$command" || { ratl_message "Autostart" "Command contains unsupported shell control characters."; return 1; }
@@ -121,7 +121,7 @@ services_page() {
     settings_need_tty
     manager=systemd
     [ -d /run/runit ] && manager=runit
-    dialog=$(jq -n --arg manager "$manager" '{title:"Services",width:84,children:[{type:"label",text:("Detected service manager: " + $manager)},{type:"text",id:"service",label:"Service name",placeholder:"example: NetworkManager"},{type:"select",id:"action",label:"Action",options:[{label:"Enable and start",value:"enable"},{label:"Disable and stop",value:"disable"},{label:"Start now",value:"start"},{label:"Stop now",value:"stop"}],selected:0},{type:"label",text:"System services require administrator access."}],buttons:[{label:"Apply",action:"submit",kind:"primary"},{label:"Cancel",action:"cancel"}]}')
+    dialog=$(jq -n --arg manager "$manager" '{title:"Services",width:"66%",min_width:56,max_width:90,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:("Manage system services (" + $manager + ")."),style:{dim:true}},{type:"box",title:"Service Action",padding:0,gap:0,children:[{type:"text",id:"service",label:"Service name",placeholder:"example: NetworkManager"},{type:"select",id:"action",label:"Action",options:[{label:"Enable and start",value:"enable"},{label:"Disable and stop",value:"disable"},{label:"Start now",value:"start"},{label:"Stop now",value:"stop"}],selected:0}]},{type:"label",text:"System services require administrator access.",style:{dim:true}}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     service=$(printf '%s' "$result" | jq -r '.values.service // empty'); action=$(printf '%s' "$result" | jq -r '.values.action // empty')
     case "$service" in ''|*[!A-Za-z0-9_.@-]*) ratl_message "Services" "Enter a valid service name."; return 1 ;; esac
@@ -137,7 +137,7 @@ time_page() {
     settings_need_tty
     zone=$(readlink /etc/localtime 2>/dev/null | sed 's#^.*/zoneinfo/##'); [ -n "$zone" ] || zone=UTC
     format='%H:%M'; [ -r "$RSTL_LOCAL_DIR/clock-format" ] && format=$(cat "$RSTL_LOCAL_DIR/clock-format")
-    dialog=$(jq -n --arg zone "$zone" --arg format "$format" '{title:"Time and clock",width:82,children:[{type:"text",id:"zone",label:"Time zone (area/location)",value:$zone},{type:"text",id:"format",label:"Panel clock format (strftime)",value:$format},{type:"label",text:"Examples: %H:%M · %a %d %b %H:%M"}],buttons:[{label:"Apply",action:"submit",kind:"primary"},{label:"Cancel",action:"cancel"}]}')
+    dialog=$(jq -n --arg zone "$zone" --arg format "$format" '{title:"Time & Clock",width:"66%",min_width:56,max_width:90,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Configure the system time zone and panel clock format.",style:{dim:true}},{type:"box",title:"Clock",padding:0,gap:0,children:[{type:"text",id:"zone",label:"Time zone (Area/Location)",value:$zone},{type:"text",id:"format",label:"Panel clock format (strftime)",value:$format},{type:"label",text:"Examples: %H:%M · %a %d %b %H:%M",style:{dim:true}}]}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     zone=$(printf '%s' "$result" | jq -r '.values.zone // empty'); format=$(printf '%s' "$result" | jq -r '.values.format // empty')
     case "$zone" in ''|*[!A-Za-z0-9_+/-]*|../*|*/../*) ratl_message "Time" "Enter a valid time zone such as Europe/London."; return 1 ;; esac
@@ -154,7 +154,7 @@ notifications_page() {
     settings_need_tty
     timeout=8; [ -r "$RSTL_LOCAL_DIR/notification-timeout" ] && timeout=$(cat "$RSTL_LOCAL_DIR/notification-timeout")
     case "$timeout" in ''|*[!0-9]*) timeout=8 ;; esac
-    dialog=$(jq -n --argjson timeout "$timeout" '{title:"Notifications",width:72,children:[{type:"slider",id:"timeout",label:"Dismiss after (seconds; 0 stays until dismissed)",min:0,max:60,step:1,value:$timeout}],buttons:[{label:"Apply",action:"submit",kind:"primary"},{label:"Cancel",action:"cancel"}]}')
+    dialog=$(jq -n --argjson timeout "$timeout" '{title:"Notifications",width:"60%",min_width:52,max_width:82,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Control how long notifications stay on screen.",style:{dim:true}},{type:"box",title:"Notification Timeout",padding:0,gap:0,children:[{type:"slider",id:"timeout",label:"Dismiss after (seconds; 0 stays until dismissed)",min:0,max:60,step:1,value:$timeout}]}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     timeout=$(printf '%s' "$result" | jq -r '.values.timeout // 8'); case "$timeout" in ''|*[!0-9]*) return 1 ;; esac
     ensure_local_dir; printf '%s\n' "$timeout" > "$RSTL_LOCAL_DIR/notification-timeout"
@@ -170,7 +170,7 @@ lock_page() {
         clock=$(sed -n 's/^clock=//p' "$RSTL_LOCAL_DIR/lock-settings" | head -n1)
         [ -n "$color" ] || color=1b211d; [ -n "$clock" ] || clock=true
     fi
-    dialog=$(jq -n --arg color "$color" --argjson clock "$clock" '{title:"Lock screen",width:76,children:[{type:"text",id:"color",label:"Background color (hex, without #)",value:$color},{type:"checkbox",id:"clock",label:"Show clock",checked:$clock}],buttons:[{label:"Apply",action:"submit",kind:"primary"},{label:"Cancel",action:"cancel"}]}')
+    dialog=$(jq -n --arg color "$color" --argjson clock "$clock" '{title:"Lock Screen",width:"62%",min_width:52,max_width:86,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Customize the swaylock appearance.",style:{dim:true}},{type:"box",title:"Appearance",padding:0,gap:0,children:[{type:"text",id:"color",label:"Background color (hex, without #)",value:$color},{type:"checkbox",id:"clock",label:"Show clock",checked:$clock}]}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     color=$(printf '%s' "$result" | jq -r '.values.color // empty'); clock=$(printf '%s' "$result" | jq -r '.values.clock // false')
     case "$color" in [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;; *) ratl_message "Lock screen" "Use six hexadecimal digits, for example 1b211d."; return 1 ;; esac
