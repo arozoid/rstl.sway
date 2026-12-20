@@ -65,119 +65,118 @@ if [ -z "$paths" ]; then
     exit 1
 fi
 
-paths_json=$(printf '%s\n' "$paths" | jq -R -s '
-    split("\n") | map(select(length > 0))')
-wallpaper_options=$(printf '%s' "$paths_json" | jq '
-    map(. as $path | {
-        label: (($path | split("/") | .[-1]) + "  —  " + ($path | split("/") | .[-2] // "")),
-        value: $path
-    })')
-
-result=$(ratl_select "Wallpaper" "Choose an image" "$wallpaper_options" 0) || exit 0
-wallpaper=$(printf '%s' "$result" | jq -r '.values.choice // empty')
-[ -n "$wallpaper" ] || exit 0
-[ -f "$wallpaper" ] || settings_die "wallpaper disappeared: $wallpaper"
+paths_json=$(printf '%s\n' "$paths" | jq -R -s 'split("\n") | map(select(length > 0))')
+total=$(printf '%s' "$paths_json" | jq 'length')
+index=0
 
 images=false
 ratl_supports_images && images=true
-preview=$(jq -n \
-    --arg title "Wallpaper" \
-    --arg path "$wallpaper" \
-    --arg name "$(basename "$wallpaper")" \
-    --arg target "$target" \
-    --argjson images "$images" \
-    '{
-        title: $title,
-        width: "76%",
-        min_width: 64,
-        max_width: 110,
-        padding: 0,
-        gap: 0,
-        buttons_align: "right",
-        children: [
-            {
-                type:"row", gap:2, align:"center",
-                children:[
-                    { type:"image", path:($path), width:10, height:5, fit:"cover", alt:"wallpaper" },
-                    { type:"column", gap:0, children:[
-                        { type:"label", text:"Wallpaper", style:{bold:true} },
-                        { type:"label", text:"Preview and apply a wallpaper to your desktop.", style:{dim:true} }
-                    ]}
-                ]
-            },
-            {
-                type:"row",
-                gap:0,
-                children:[
-                    {
-                        type:"box",
-                        title:"Preview",
-                        padding:0,
-                        gap:0,
-                        children:[
-                            if $images then
-                                {
-                                    type: "image",
-                                    path: $path,
-                                    height: 14,
-                                    width: "100%",
-                                    fit: "contain",
-                                    align: "center",
-                                    valign: "center",
-                                    alt: "Wallpaper preview"
-                                }
-                            else
-                                {
-                                    type: "label",
-                                    text: "Image preview needs a ratl build with image support; the wallpaper can still be applied.",
-                                    style: { dim: true }
-                                }
-                            end
-                        ]
-                    },
-                    {
-                        type:"box",
-                        title:"Details",
-                        width: 30,
-                        padding:0,
-                        gap:0,
-                        children:[
-                            {type:"label", text:"File", style:{bold:true}},
-                            {type:"label", text:$name, style:{dim:true}},
-                            {type:"spacer", height:1},
-                            {type:"label", text:"Apply to", style:{bold:true}},
-                            {type:"label", text:(if $target == "__all__" then "All outputs" else $target end), style:{dim:true}},
-                            {type:"separator"},
-                            {type:"label", text:"Path", style:{bold:true}},
-                            {type:"label", text:$path, style:{dim:true}}
-                        ]
-                    }
-                ]
-            },
-            {
-                type:"box",
-                title:"Solid colour (optional)",
-                padding:0,
-                gap:0,
-                children:[
-                    {
-                        type: "text",
-                        id: "color",
-                        label: "Use a solid colour instead (0xRRGGBBAA)",
-                        placeholder: "leave empty to use the image"
-                    }
-                ]
-            }
-        ],
-        buttons: [
-            { label: "Cancel", action: "cancel" },
-            { label: "Apply", action: "submit", kind: "primary" }
-        ]
-    }')
 
-result=$(ratl_page "$preview") || exit 0
-color=$(printf '%s' "$result" | jq -r '.values.color // empty')
-value="$wallpaper"
+value=""
+color=""
+while :; do
+    wallpaper=$(printf '%s' "$paths_json" | jq -r --argjson i "$index" '.[$i] // empty')
+    [ -n "$wallpaper" ] || exit 0
+    name=$(basename "$wallpaper")
+    pos=$((index + 1))
+
+    preview=$(jq -n \
+        --arg title "Wallpaper" \
+        --arg path "$wallpaper" \
+        --arg name "$name" \
+        --arg target "$target" \
+        --arg pos "$pos / $total" \
+        --argjson images "$images" \
+        '{
+            title: $title,
+            width: "78%",
+            min_width: 66,
+            max_width: 112,
+            padding: 1,
+            gap: 0,
+            buttons_align: "right",
+            children: [
+                {
+                    type:"row", gap:2, align:"center",
+                    children:[
+                        (if $images then { type:"image", path:$path, width:10, height:5, fit:"cover", alt:"wallpaper" }
+                         else { type:"label", text:"[image]", style:{dim:true} } end),
+                        { type:"column", gap:0, children:[
+                            { type:"label", text:"Wallpaper", style:{bold:true} },
+                            { type:"label", text:("Browse and preview (" + $pos + "). Enter/Apply uses the current image."), style:{dim:true} }
+                        ]}
+                    ]
+                },
+                { type:"spacer", height:1 },
+                {
+                    type:"row",
+                    gap:1,
+                    children:[
+                        {
+                            type:"box",
+                            title:("Preview: " + $name),
+                            padding:0,
+                            gap:0,
+                            children:[
+                                if $images then
+                                    { type:"image", path:$path, height:16, width:"100%", fit:"contain", align:"center", valign:"center", alt:"Wallpaper preview" }
+                                else
+                                    { type:"label", text:"Image preview needs a ratl build with image support; use Next/Prev to browse and Apply to select.", style:{dim:true} }
+                                end
+                            ]
+                        },
+                        {
+                            type:"box",
+                            title:"Details",
+                            width: 32,
+                            padding:0,
+                            gap:0,
+                            children:[
+                                {type:"label", text:"File", style:{bold:true}},
+                                {type:"label", text:$name, style:{dim:true}},
+                                {type:"spacer", height:1},
+                                {type:"label", text:"Apply to", style:{bold:true}},
+                                {type:"label", text:(if $target == "__all__" then "All outputs" else $target end), style:{dim:true}},
+                                {type:"spacer", height:1},
+                                {type:"label", text:"Path", style:{bold:true}},
+                                {type:"label", text:$path, style:{dim:true}},
+                                {type:"separator"},
+                                {type:"text", id:"color", label:"Solid colour (0xRRGGBBAA, optional)", placeholder:"leave empty to use the image"}
+                            ]
+                        }
+                    ]
+                }
+            ],
+            buttons: [
+                { label: "Cancel", action: "cancel" },
+                { label: "Prev", action: "submit" },
+                { label: "Next", action: "submit", kind: "primary" },
+                { label: "Apply", action: "submit" }
+            ]
+        }')
+
+    result=$(ratl_page "$preview") || exit 0
+    button=$(printf '%s' "$result" | jq -r '.button // empty')
+    color=$(printf '%s' "$result" | jq -r '.values.color // empty')
+    [ -f "$wallpaper" ] || settings_die "wallpaper disappeared: $wallpaper"
+    case "$button" in
+        Next)
+            index=$(( (index + 1) % total ))
+            ;;
+        Prev)
+            index=$(( (index - 1 + total) % total ))
+            ;;
+        Apply)
+            value="$wallpaper"
+            break
+            ;;
+        *)
+            # Default submit (Enter) applies current image.
+            value="$wallpaper"
+            break
+            ;;
+    esac
+done
 if [ -n "$color" ]; then
     case "$color" in
         0x[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])
