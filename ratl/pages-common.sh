@@ -61,16 +61,62 @@ appearance_page() {
     current=$(sed -nE 's/^[^#]*xcursor_theme[[:space:]]+([^[:space:]]+).*/\1/p' "$cursor_file" | head -n1)
     size=$(sed -nE 's/^[^#]*xcursor_theme[[:space:]]+[^[:space:]]+[[:space:]]+([0-9]+).*/\1/p' "$cursor_file" | head -n1)
     [ -n "$current" ] || current=Notwaita-Gray; [ -n "$size" ] || size=25
-    selected=$(printf '%s' "$themes" | jq --arg current "$current" 'map(.value)|index($current) // 0')
-    dialog=$(jq -n --arg dotfiles "$DOTFILES_DIR" --argjson options "$themes" --argjson selected "$selected" --argjson size "$size" '{title:"Cursor Theme",width:"68%",min_width:58,max_width:90,padding:1,gap:0,buttons_align:"right",children:[{type:"row",gap:2,align:"center",children:[{type:"image",path:($dotfiles + "/assets/images/preview.png"),width:12,height:6,fit:"contain",alt:"cursor preview"},{type:"column",gap:0,children:[{type:"label",text:"Cursor",style:{bold:true}},{type:"label",text:"Choose the cursor theme and size used by Sway.",style:{dim:true}}]}]},{type:"spacer",height:1},{type:"label",text:"Theme and size",style:{bold:true,fg:"#6aa84f"}},{type:"select",id:"theme",label:"Theme",options:$options,selected:$selected},{type:"slider",id:"size",label:"Size",min:8,max:96,step:2,value:$size}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
-    result=$(ratl_page "$dialog") || return 0
-    theme=$(printf '%s' "$result" | jq -r '.values.theme // empty'); size=$(printf '%s' "$result" | jq -r '.values.size // 24')
-    valid_line "$theme" || return 1
-    case "$size" in ''|*[!0-9]*) return 1 ;; esac
-    ensure_local_dir
-    printf 'seat seat0 xcursor_theme %s %s\n' "$theme" "$size" > "$RSTL_LOCAL_DIR/cursor.conf"
-    swaymsg "seat seat0 xcursor_theme $theme $size" >/dev/null 2>&1 || true
-    swaymsg reload >/dev/null 2>&1 || true
+    while :; do
+        selected=$(printf '%s' "$themes" | jq --arg current "$current" 'map(.value)|index($current) // 0')
+        dialog=$(jq -n --arg dotfiles "$DOTFILES_DIR" --argjson options "$themes" --argjson selected "$selected" --argjson size "$size" '{title:"Cursor Theme",width:"68%",min_width:58,max_width:90,padding:1,gap:0,buttons_align:"right",children:[{type:"row",gap:2,align:"center",children:[{type:"image",path:($dotfiles + "/assets/images/preview.png"),width:10,height:5,fit:"contain",alt:"cursor preview"},{type:"column",gap:0,children:[{type:"label",text:"Cursor",style:{bold:true}},{type:"label",text:"Choose a cursor theme and size, then preview before applying.",style:{dim:true}}]}]},{type:"spacer",height:1},{type:"label",text:"Theme and size",style:{bold:true,fg:"#6aa84f"}},{type:"select",id:"theme",label:"Theme",options:$options,selected:$selected},{type:"slider",id:"size",label:"Size",min:8,max:96,step:2,value:$size}],buttons:[{label:"Cancel",action:"cancel"},{label:"Preview",action:"submit",kind:"primary"}]}')
+        result=$(ratl_page "$dialog") || return 0
+        theme=$(printf '%s' "$result" | jq -r '.values.theme // empty'); size=$(printf '%s' "$result" | jq -r '.values.size // 24')
+        valid_line "$theme" || return 1
+        case "$size" in ''|*[!0-9]*) return 1 ;; esac
+        current="$theme"
+
+        preview_img=""
+        theme_dir=""
+        for d in "$HOME/.local/share/icons/$theme" "/usr/share/icons/$theme"; do
+            [ -d "$d" ] && theme_dir="$d" && break
+        done
+        if [ -n "$theme_dir" ]; then
+            for candidate in "$theme_dir/preview.png" "$theme_dir/thumbnail.png" "$theme_dir/logo.png"; do
+                if [ -f "$candidate" ]; then preview_img="$candidate"; break; fi
+            done
+            if [ -z "$preview_img" ]; then
+                preview_img=$(find "$theme_dir" -maxdepth 2 -type f \( -iname '*preview*.png' -o -iname '*thumbnail*.png' \) 2>/dev/null | head -n 1)
+            fi
+        fi
+        images=false
+        ratl_supports_images && images=true
+        has_preview=false
+        [ -n "$preview_img" ] && [ -f "$preview_img" ] && has_preview=true
+        confirm=$(jq -n --arg title "Cursor Theme" --arg theme "$theme" --arg size "$size" --arg preview_img "$preview_img" --argjson images "$images" --argjson has_preview "$has_preview" '{
+            title:$title,width:"68%",min_width:58,max_width:92,padding:1,gap:0,buttons_align:"right",
+            children:[
+                {type:"row",gap:2,align:"center",children:[
+                    (if ($images and $has_preview) then {type:"image",path:$preview_img,width:12,height:6,fit:"contain",alt:"cursor preview"} else {type:"label",text:"[no preview]",style:{dim:true}} end),
+                    {type:"column",gap:0,children:[
+                        {type:"label",text:"Confirm cursor",style:{bold:true}},
+                        {type:"label",text:"Preview the selected cursor theme, then apply or go back.",style:{dim:true}}
+                    ]}
+                ]},
+                {type:"spacer",height:1},
+                {type:"box",title:"Preview",padding:0,gap:0,children:[
+                    (if ($images and $has_preview) then {type:"image",path:$preview_img,height:10,width:"100%",fit:"contain",align:"center",valign:"center",alt:"Cursor preview"}
+                     elif ($images and ($has_preview | not)) then {type:"label",text:"No preview image found for this cursor theme. The theme can still be applied.",style:{dim:true}}
+                     else {type:"label",text:"Image preview not available in this ratl build.",style:{dim:true}} end)
+                ]},
+                {type:"label",text:"Details",style:{bold:true,fg:"#6aa84f"}},
+                {type:"label",text:("Theme: " + $theme)},
+                {type:"label",text:("Size: " + $size + " px")}
+            ],
+            buttons:[{label:"Back",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]
+        }')
+        if ratl_page "$confirm" >/dev/null; then
+            ensure_local_dir
+            printf 'seat seat0 xcursor_theme %s %s\n' "$theme" "$size" > "$RSTL_LOCAL_DIR/cursor.conf"
+            swaymsg "seat seat0 xcursor_theme $theme $size" >/dev/null 2>&1 || true
+            swaymsg reload >/dev/null 2>&1 || true
+            return 0
+        fi
+    done
 }
 
 apps_page() {
