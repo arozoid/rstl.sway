@@ -129,6 +129,7 @@ transform_selected=$(printf '%s' "$transforms" | jq --arg current "$current_tran
 dialog=$(jq -n \
     --arg title "Display & Monitor" \
     --arg output "$output" \
+    --arg dotfiles "$DOTFILES_DIR" \
     --argjson modes "$modes" \
     --argjson mode_selected "$mode_selected" \
     --argjson scales "$scales" \
@@ -137,60 +138,30 @@ dialog=$(jq -n \
     --argjson transform_selected "$transform_selected" \
     '{
         title: $title,
-        width: "66%",
-        min_width: 58,
-        max_width: 90,
-        padding: 0,
+        width: "72%",
+        min_width: 62,
+        max_width: 96,
+        padding: 1,
         gap: 0,
         buttons_align: "right",
         children: [
             {
-                type: "label",
-                text: ("Configure display settings for " + $output + "."),
-                style: { dim: true }
-            },
-            {
-                type: "box",
-                title: ("Output: " + $output),
-                padding: 0,
-                gap: 0,
-                children: [
-                    {
-                        type: "grid",
-                        columns: 2,
-                        column_gap: 2,
-                        row_gap: 0,
-                        children: [
-                            {
-                                type: "select",
-                                id: "mode",
-                                label: "Resolution / Refresh rate",
-                                options: $modes,
-                                selected: $mode_selected
-                            },
-                            {
-                                type: "select",
-                                id: "scale",
-                                label: "Scale",
-                                options: $scales,
-                                selected: $scale_selected
-                            },
-                            {
-                                type: "select",
-                                id: "transform",
-                                label: "Orientation",
-                                options: $transforms,
-                                selected: $transform_selected
-                            }
-                        ]
-                    }
+                type:"row", gap:2, align:"center",
+                children:[
+                    { type:"image", path:($dotfiles + "/assets/images/preview.png"), width:12, height:6, fit:"contain", alt:"display preview" },
+                    { type:"column", gap:0, children:[
+                        { type:"label", text:("Output: " + $output), style:{bold:true} },
+                        { type:"label", text:"Configure resolution, scale, and orientation.", style:{dim:true} }
+                    ]}
                 ]
             },
-            {
-                type: "label",
-                text: "Applied immediately and saved to local/display.conf.",
-                style: { dim: true }
-            }
+            { type:"spacer", height:1 },
+            { type:"label", text:"Settings", style:{bold:true, fg:"#6aa84f"} },
+            { type:"select", id:"mode", label:"Resolution / Refresh rate", options:$modes, selected:$mode_selected },
+            { type:"select", id:"scale", label:"Scale", options:$scales, selected:$scale_selected },
+            { type:"select", id:"transform", label:"Orientation", options:$transforms, selected:$transform_selected },
+            { type:"spacer", height:1 },
+            { type:"label", text:"Applied immediately and saved to local/display.conf.", style:{dim:true} }
         ],
         buttons: [
             { label: "Cancel", action: "cancel" },

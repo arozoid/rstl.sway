@@ -95,7 +95,16 @@ preview=$(jq -n \
         gap: 0,
         buttons_align: "right",
         children: [
-            { type:"label", text:"Preview and apply a wallpaper to your desktop.", style:{dim:true} },
+            {
+                type:"row", gap:2, align:"center",
+                children:[
+                    { type:"image", path:($path), width:10, height:5, fit:"cover", alt:"wallpaper" },
+                    { type:"column", gap:0, children:[
+                        { type:"label", text:"Wallpaper", style:{bold:true} },
+                        { type:"label", text:"Preview and apply a wallpaper to your desktop.", style:{dim:true} }
+                    ]}
+                ]
+            },
             {
                 type:"row",
                 gap:0,
@@ -135,6 +144,7 @@ preview=$(jq -n \
                         children:[
                             {type:"label", text:"File", style:{bold:true}},
                             {type:"label", text:$name, style:{dim:true}},
+                            {type:"spacer", height:1},
                             {type:"label", text:"Apply to", style:{bold:true}},
                             {type:"label", text:(if $target == "__all__" then "All outputs" else $target end), style:{dim:true}},
                             {type:"separator"},

@@ -157,63 +157,36 @@ children=$(jq -n \
     --argjson profile_available "$profile_available" \
     --argjson profile_options "$profile_options" \
     --argjson profile_selected "$profile_selected" \
+    --arg dotfiles "$DOTFILES_DIR" \
     '[
         {
-            type: "label",
-            text: "Idle behavior"
+            type:"row", gap:2, align:"center",
+            children:[
+                { type:"image", path:($dotfiles + "/assets/images/suspend.png"), width:10, height:5, fit:"contain", alt:"power" },
+                {
+                    type:"column", gap:0,
+                    children:[
+                        { type:"label", text:"Power Management", style:{bold:true} },
+                        { type:"label", text:"Idle timers, lid action, and power profile.", style:{dim:true} }
+                    ]
+                }
+            ]
         },
-        {
-            type: "select",
-            id: "lock_timeout",
-            label: "Lock after",
-            options: $timeout_options,
-            selected: $lock_selected
-        },
-        {
-            type: "select",
-            id: "blank_timeout",
-            label: "Blank screen after",
-            options: $timeout_options,
-            selected: $blank_selected
-        },
-        {
-            type: "select",
-            id: "suspend_timeout",
-            label: "Suspend after",
-            options: $timeout_options,
-            selected: $suspend_selected
-        },
-        {
-            type: "label",
-            text: "Lid switch"
-        },
-        {
-            type: "select",
-            id: "lid_action",
-            label: "When the lid closes",
-            options: $lid_options,
-            selected: $lid_selected
-        },
+        { type:"spacer", height:1 },
+        { type:"label", text:"Idle behavior", style:{bold:true, fg:"#6aa84f"} },
+        { type:"select", id:"lock_timeout", label:"Lock after", options:$timeout_options, selected:$lock_selected },
+        { type:"select", id:"blank_timeout", label:"Blank screen after", options:$timeout_options, selected:$blank_selected },
+        { type:"select", id:"suspend_timeout", label:"Suspend after", options:$timeout_options, selected:$suspend_selected },
+        { type:"separator" },
+        { type:"label", text:"Lid and power", style:{bold:true, fg:"#6aa84f"} },
+        { type:"select", id:"lid_action", label:"When the lid closes", options:$lid_options, selected:$lid_selected },
         if $profile_available then
-            {
-                type: "select",
-                id: "profile",
-                label: "Power profile",
-                options: $profile_options,
-                selected: $profile_selected
-            }
+            { type:"select", id:"profile", label:"Power profile", options:$profile_options, selected:$profile_selected }
         else
-            {
-                type: "label",
-                text: "Power profile: power-profiles-daemon is not installed.",
-                style: { dim: true }
-            }
+            { type:"label", text:"Power profile: power-profiles-daemon is not installed.", style:{dim:true} }
         end,
-        {
-            type: "label",
-            text: "Timers are saved in local/swayidle; lid/profile settings in local/power.conf.",
-            style: { dim: true }
-        }
+        { type:"spacer", height:1 },
+        { type:"label", text:"Timers: local/swayidle   lid/profile: local/power.conf", style:{dim:true} }
     ]')
 
 dialog=$(jq -n \
@@ -221,16 +194,13 @@ dialog=$(jq -n \
     --argjson children "$children" \
     '{
         title: $title,
-        width: "66%",
-        min_width: 58,
+        width: "68%",
+        min_width: 60,
         max_width: 94,
-        padding: 0,
+        padding: 1,
         gap: 0,
         buttons_align: "right",
-        children: ([
-            { type:"label", text:"Configure idle behavior, lid actions, and power profile.", style:{dim:true} },
-            { type:"box", title:"Settings", padding:0, gap:0, children: $children }
-        ]),
+        children: $children,
         buttons: [
             { label: "Cancel", action: "cancel" },
             { label: "Apply", action: "submit", kind: "primary" }
