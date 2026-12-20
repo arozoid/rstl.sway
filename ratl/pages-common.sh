@@ -54,13 +54,104 @@ appearance_page() {
     choice=$(printf '%s' "$result" | jq -r '.values.choice // empty')
     [ "$choice" = wallpaper ] && "$DOTFILES_DIR/ratl/rstl-wallpaper" && return 0
     [ "$choice" = cursor ] || return 0
-    themes=$(find /usr/share/icons "$HOME/.local/share/icons" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's#.*/##' | sort -u | jq -R -s 'split("\n")|map(select(length>0)|{label:.,value:.})')
+    themes=$(find /usr/share/icons "$HOME/.local/share/icons" /usr/share/cursors -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's#.*/##' | sort -u | jq -R -s 'split("\n")|map(select(length>0)|{label:.,value:.})')
     [ "$(printf '%s' "$themes" | jq 'length')" -gt 0 ] || themes='[{"label":"Notwaita-Gray","value":"Notwaita-Gray"}]'
     current="Notwaita-Gray"; size=25; cursor_file="$DOTFILES_DIR/sway/config.d/20-cursor.conf"
     [ ! -r "$RSTL_LOCAL_DIR/cursor.conf" ] || cursor_file="$RSTL_LOCAL_DIR/cursor.conf"
     current=$(sed -nE 's/^[^#]*xcursor_theme[[:space:]]+([^[:space:]]+).*/\1/p' "$cursor_file" | head -n1)
     size=$(sed -nE 's/^[^#]*xcursor_theme[[:space:]]+[^[:space:]]+[[:space:]]+([0-9]+).*/\1/p' "$cursor_file" | head -n1)
     [ -n "$current" ] || current=Notwaita-Gray; [ -n "$size" ] || size=25
+
+    cursor_theme_dir() {
+        name="$1"
+        for d in "$HOME/.local/share/icons/$name" "/usr/share/icons/$name" "/usr/share/cursors/$name"; do
+            [ -d "$d/cursors" ] || [ -d "$d" ] && { printf '%s\n' "$d"; return 0; }
+        done
+        if [ -r /usr/share/icons/default/index.theme ]; then
+            inh=$(sed -n 's/^Inherits=//p' /usr/share/icons/default/index.theme | head -n1 | tr ',' ' ')
+            for i in $inh; do
+                for d in "/usr/share/icons/$i" "/usr/share/cursors/$i" "$HOME/.local/share/icons/$i"; do
+                    [ -d "$d/cursors" ] && { printf '%s\n' "$d"; return 0; }
+                done
+            done
+        fi
+        [ -d /usr/share/icons/default/cursors ] && { printf '%s\n' /usr/share/icons/default; return 0; }
+        return 1
+    }
+
+    cursor_preview_png() {
+        theme="$1"
+        out="$RSTL_LOCAL_DIR/cursor-preview-${theme}.png"
+        mkdir -p "$RSTL_LOCAL_DIR" 2>/dev/null || true
+        [ -f "$out" ] && { printf '%s\n' "$out"; return 0; }
+        theme_dir=$(cursor_theme_dir "$theme" 2>/dev/null || true)
+        [ -n "$theme_dir" ] || return 1
+        for candidate in "$theme_dir/preview.png" "$theme_dir/thumbnail.png" "$theme_dir/logo.png"; do
+            if [ -f "$candidate" ]; then printf '%s\n' "$candidate"; return 0; fi
+        done
+        found=$(find "$theme_dir" -maxdepth 2 -type f \( -iname '*preview*.png' -o -iname '*thumbnail*.png' \) 2>/dev/null | head -n 1)
+        if [ -n "$found" ]; then printf '%s\n' "$found"; return 0; fi
+
+        cursor_file=""
+        for name in left_ptr default arrow pointer hand2; do
+            if [ -f "$theme_dir/cursors/$name" ]; then cursor_file="$theme_dir/cursors/$name"; break; fi
+        done
+        if [ -z "$cursor_file" ] && [ -r "$theme_dir/index.theme" ]; then
+            inherits=$(sed -n 's/^Inherits=//p' "$theme_dir/index.theme" | head -n1 | tr ',' ' ')
+            for inh in $inherits; do
+                for d in "$HOME/.local/share/icons/$inh" "/usr/share/icons/$inh" "/usr/share/cursors/$inh"; do
+                    for name in left_ptr default arrow pointer hand2; do
+                        [ -f "$d/cursors/$name" ] && { cursor_file="$d/cursors/$name"; break 2; }
+                    done
+                done
+            done
+        fi
+        [ -n "$cursor_file" ] || return 1
+        command -v python3 >/dev/null 2>&1 || return 1
+        python3 - "$cursor_file" "$out" <<'PY2' >/dev/null 2>&1 || return 1
+import struct, sys, zlib
+path, out = sys.argv[1], sys.argv[2]
+data = open(path,'rb').read()
+if len(data) < 16 or data[:4] != b'Xcur':
+    sys.exit(2)
+magic, header_len, version, ntoc = struct.unpack('<4sIII', data[:16])
+entries=[]; off=16
+for i in range(ntoc):
+    if off+12 > len(data): break
+    typ, subtype, pos = struct.unpack('<III', data[off:off+12])
+    entries.append((typ,subtype,pos)); off+=12
+images=[]
+for typ, subtype, pos in entries:
+    if typ != 0xfffd0002: continue
+    if pos + 36 > len(data): continue
+    width, height, xhot, yhot, delay = struct.unpack('<IIIII', data[pos+16:pos+36])
+    size = width*height*4
+    if pos+36+size > len(data): continue
+    pixels = data[pos+36:pos+36+size]
+    images.append((width,height,xhot,yhot,delay,pixels))
+if not images:
+    sys.exit(3)
+images.sort(key=lambda im:(abs(int(im[0])-48), -int(im[0])))
+w,h,xhot,yhot,delay,pixels = images[0]
+raw = bytearray()
+for y in range(h):
+    raw.append(0)
+    row = pixels[y*w*4:(y+1)*w*4]
+    for x in range(w):
+        b,g,r,a = row[x*4:x*4+4]
+        raw.extend([r,g,b,a])
+def chunk(t,d):
+    return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t+d) & 0xffffffff)
+png = b'\x89PNG\r\n\x1a\n'
+png += chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0))
+png += chunk(b'IDAT', zlib.compress(bytes(raw), 9))
+png += chunk(b'IEND', b'')
+open(out,'wb').write(png)
+PY2
+        [ -f "$out" ] && { printf '%s\n' "$out"; return 0; }
+        return 1
+    }
+
     while :; do
         selected=$(printf '%s' "$themes" | jq --arg current "$current" 'map(.value)|index($current) // 0')
         dialog=$(jq -n --arg dotfiles "$DOTFILES_DIR" --argjson options "$themes" --argjson selected "$selected" --argjson size "$size" '{title:"Cursor Theme",width:"68%",min_width:58,max_width:90,padding:1,gap:0,buttons_align:"right",children:[{type:"row",gap:2,align:"center",children:[{type:"image",path:($dotfiles + "/assets/images/preview.png"),width:10,height:5,fit:"contain",alt:"cursor preview"},{type:"column",gap:0,children:[{type:"label",text:"Cursor",style:{bold:true}},{type:"label",text:"Choose a cursor theme and size, then preview before applying.",style:{dim:true}}]}]},{type:"spacer",height:1},{type:"label",text:"Theme and size",style:{bold:true,fg:"#6aa84f"}},{type:"select",id:"theme",label:"Theme",options:$options,selected:$selected},{type:"slider",id:"size",label:"Size",min:8,max:96,step:2,value:$size}],buttons:[{label:"Cancel",action:"cancel"},{label:"Preview",action:"submit",kind:"primary"}]}')
@@ -70,19 +161,7 @@ appearance_page() {
         case "$size" in ''|*[!0-9]*) return 1 ;; esac
         current="$theme"
 
-        preview_img=""
-        theme_dir=""
-        for d in "$HOME/.local/share/icons/$theme" "/usr/share/icons/$theme"; do
-            [ -d "$d" ] && theme_dir="$d" && break
-        done
-        if [ -n "$theme_dir" ]; then
-            for candidate in "$theme_dir/preview.png" "$theme_dir/thumbnail.png" "$theme_dir/logo.png"; do
-                if [ -f "$candidate" ]; then preview_img="$candidate"; break; fi
-            done
-            if [ -z "$preview_img" ]; then
-                preview_img=$(find "$theme_dir" -maxdepth 2 -type f \( -iname '*preview*.png' -o -iname '*thumbnail*.png' \) 2>/dev/null | head -n 1)
-            fi
-        fi
+        preview_img=$(cursor_preview_png "$theme" 2>/dev/null || true)
         images=false
         ratl_supports_images && images=true
         has_preview=false
