@@ -49,11 +49,11 @@ peripherals_page() {
 
 appearance_page() {
     settings_need_tty
-    options=$(jq -n '[{label:"Choose wallpaper",value:"wallpaper"},{label:"Cursor theme",value:"cursor"}]')
-    result=$(ratl_select "Appearance" "Setting" "$options" 0) || return 0
-    choice=$(printf '%s' "$result" | jq -r '.values.choice // empty')
-    [ "$choice" = wallpaper ] && "$DOTFILES_DIR/ratl/rstl-wallpaper" && return 0
-    [ "$choice" = cursor ] || return 0
+    # "appearance / cursor" opens cursor theme directly; wallpaper has its own entry.
+    cursor_page
+}
+
+cursor_page() {
     themes=$(find /usr/share/icons "$HOME/.local/share/icons" /usr/share/cursors -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's#.*/##' | sort -u | jq -R -s 'split("\n")|map(select(length>0)|{label:.,value:.})')
     [ "$(printf '%s' "$themes" | jq 'length')" -gt 0 ] || themes='[{"label":"Notwaita-Gray","value":"Notwaita-Gray"}]'
     current="Notwaita-Gray"; size=25; cursor_file="$DOTFILES_DIR/sway/config.d/20-cursor.conf"
