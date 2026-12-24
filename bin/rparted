@@ -1,0 +1,1207 @@
+#!/usr/bin/env python3
+"""rparted - ratl-based partition editor (GParted-like TUI).
+
+Pending operations are queued and only applied after explicit confirmation.
+Uses parted for partition table operations and common *progs/mkfs tools when
+available.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from typing import Any
+
+DOTFILES = os.environ.get("RSTL_SWAY_DIR") or os.path.join(
+    os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"),
+    "rstl.sway",
+)
+RATL = os.environ.get("RATL") or (os.path.join(os.path.expanduser("~"), ".local/bin/ratl")
+                                  if os.path.exists(os.path.join(os.path.expanduser("~"), ".local/bin/ratl"))
+                                  else "ratl")
+
+THEME = {
+    "preset": "forest",
+    "foreground": "#dce9df",
+    "background": "#10120f",
+    "label": "#96a58a",
+    "muted": "#8c9484",
+    "border": "#6aa84f",
+    "title": "#6aa84f",
+    "accent": "#6aa84f",
+    "focus_foreground": "#10120f",
+    "focus_background": "#6aa84f",
+    "input_foreground": "#dce9df",
+    "input_background": "#181a16",
+    "danger": "#d97583",
+    "error": "#d97583",
+}
+SYMBOLS = {
+    "checkbox_checked": "●",
+    "checkbox_unchecked": "○",
+    "radio_selected": "●",
+    "radio_unselected": "○",
+    "radio_cursor": "›",
+    "select_selected": "›",
+    "select_unselected": " ",
+    "slider_left": "",
+    "slider_right": "",
+    "slider_filled": "━",
+    "slider_empty": "─",
+    "button_left": "",
+    "button_right": "",
+    "scroll_up": "↑",
+    "scroll_down": "↓",
+    "text_cursor": "▏",
+    "separator": "─",
+}
+
+DIAGRAM_COLORS = {
+    "ext4": "#6aa84f",
+    "ext3": "#7cb85d",
+    "ext2": "#8ec46d",
+    "btrfs": "#4fa37e",
+    "xfs": "#5b9bd5",
+    "f2fs": "#6da8c4",
+    "ntfs": "#659bd5",
+    "fat32": "#9cc8ff",
+    "exfat": "#7bb6e8",
+    "vfat": "#9cc8ff",
+    "linux-swap": "#c98b7c",
+    "swap": "#c98b7c",
+    "free": "#333a32",
+    "pending": "#d9a05b",
+}
+
+FS_CHOICES = [
+    ("unformatted", "unformatted", None),
+    ("ext4", "ext4", "mkfs.ext4"),
+    ("ext3", "ext3", "mkfs.ext3"),
+    ("ext2", "ext2", "mkfs.ext2"),
+    ("btrfs", "btrfs", "mkfs.btrfs"),
+    ("xfs", "xfs", "mkfs.xfs"),
+    ("f2fs", "f2fs", "mkfs.f2fs"),
+    ("ntfs", "ntfs", "mkfs.ntfs"),
+    ("fat32", "fat32", "mkfs.vfat"),
+    ("exfat", "exfat", "mkfs.exfat"),
+    ("linux-swap", "linux-swap", "mkswap"),
+]
+
+FLAG_CHOICES = ["boot", "esp", "bios_grub", "bls_boot", "legacy_boot", "msftdata", "lvm", "raid", "swap", "hidden", "irst"]
+
+
+def have(cmd: str) -> bool:
+    return shutil.which(cmd) is not None
+
+
+def sh(cmd: list[str], *, root: bool = False, check: bool = False, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
+    full = cmd
+    if root and os.geteuid() != 0:
+        if not have("sudo"):
+            return subprocess.CompletedProcess(cmd, 127, "", "sudo is not installed\n")
+        full = ["sudo", "--"] + cmd
+    return subprocess.run(full, text=True, input=input_text, capture_output=True, check=check)
+
+
+def need_tty() -> None:
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        return
+    if os.environ.get("DRY_RUN") == "1":
+        return
+    if os.environ.get("RSTL_TERMINAL_RELAUNCHED") == "1":
+        die("rparted needs an interactive terminal")
+    if not sys.stdin.isatty() and not sys.stdout.isatty() and os.environ.get("WAYLAND_DISPLAY"):
+        foot = os.path.join(DOTFILES, "scripts/foot-smart.sh")
+        env = ["env", "RSTL_TERMINAL_RELAUNCHED=1"] + sys.argv
+        if os.path.exists(foot) and os.access(foot, os.X_OK):
+            os.execvp(foot, [foot, "--app-id=rstl-tune", "-e"] + env)
+        if have("footclient"):
+            os.execvp("footclient", ["footclient", "--app-id=rstl-tune", "-e"] + env)
+        if have("foot"):
+            os.execvp("foot", ["foot", "--app-id=rstl-tune", "-e"] + env)
+    die("rparted needs an interactive terminal (run from foot or another terminal)")
+
+
+def die(msg: str) -> None:
+    print(f"rparted: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def ratl_run(doc: dict[str, Any]) -> dict[str, Any] | None:
+    if not have(RATL):
+        die("ratl is not installed")
+    doc = dict(doc)
+    doc.setdefault("theme", THEME)
+    doc.setdefault("symbols", SYMBOLS)
+    doc.setdefault("gap", 0)
+    doc.setdefault("padding", 0)
+    doc.setdefault("buttons_align", "right")
+    p = subprocess.run([RATL, "--yaml", json.dumps(doc)], text=True, capture_output=True)
+    if p.returncode != 0:
+        return None
+    try:
+        return json.loads(p.stdout)
+    except Exception:
+        return None
+
+
+def message(title: str, text: str, *, width: str = "64%") -> None:
+    ratl_run({
+        "title": title,
+        "width": width,
+        "min_width": 48,
+        "max_width": 100,
+        "padding": 0,
+        "children": [{"type": "label", "text": text}],
+        "buttons": [{"label": "OK", "action": "submit", "kind": "primary"}],
+    })
+
+
+def confirm(title: str, text: str, accept: str = "Apply", *, danger: bool = False) -> bool:
+    r = ratl_run({
+        "title": title,
+        "width": "68%",
+        "min_width": 52,
+        "max_width": 104,
+        "padding": 0,
+        "children": [{"type": "label", "text": text}],
+        "buttons": [
+            {"label": "Cancel", "action": "cancel"},
+            {"label": accept, "action": "submit", "kind": "danger" if danger else "primary"},
+        ],
+    })
+    return bool(r and r.get("button") == "submit")
+
+
+def human(size_bytes: int | None) -> str:
+    if size_bytes is None:
+        return "-"
+    units = ["B", "KiB", "MiB", "GiB", "TiB"]
+    v = float(size_bytes)
+    for u in units:
+        if abs(v) < 1024 or u == units[-1]:
+            if u == "B":
+                return f"{int(v)} {u}"
+            return f"{v:.2f} {u}"
+        v /= 1024
+    return f"{size_bytes} B"
+
+
+def mib(nbytes: int | None) -> float:
+    return (nbytes or 0) / (1024 * 1024)
+
+
+def parse_mib(s: str) -> float | None:
+    s = (s or "").strip()
+    if s.endswith("MiB"):
+        s = s[:-3]
+    try:
+        return float(s)
+    except Exception:
+        return None
+@dataclass
+class Partition:
+    number: int | None
+    path: str | None
+    name: str
+    start_mib: float
+    end_mib: float
+    size_bytes: int
+    fs: str
+    label: str
+    flags: list[str] = field(default_factory=list)
+    mounted: list[str] = field(default_factory=list)
+    kind: str = "partition"  # partition|free
+    partlabel: str = ""
+
+    @property
+    def end_exclusive(self) -> float:
+        # parted machine output uses end as the partition end; keep a small gap logic
+        return self.end_mib
+
+
+@dataclass
+class Disk:
+    path: str
+    model: str
+    size_bytes: int
+    transport: str
+    pttype: str
+    logical_sector: int
+    physical_sector: int
+    partitions: list[Partition] = field(default_factory=list)
+
+
+@dataclass
+class Op:
+    kind: str
+    desc: str
+    device: str
+    details: dict[str, Any]
+
+
+class App:
+    def __init__(self) -> None:
+        self.disk_path: str | None = None
+        self.pending: list[Op] = []
+        self.last_error: str = ""
+        self.selected_value: str | None = None
+
+    # ---------- discovery ----------
+    def list_disks(self) -> list[dict[str, Any]]:
+        p = sh(["lsblk", "-Jb", "-o", "NAME,PATH,TYPE,SIZE,MODEL,TRAN,RM,RO"])
+        if p.returncode != 0:
+            self.last_error = p.stderr.strip() or p.stdout.strip()
+            return []
+        try:
+            data = json.loads(p.stdout)
+        except Exception as e:
+            self.last_error = f"lsblk parse error: {e}"
+            return []
+        disks = []
+        for d in data.get("blockdevices", []):
+            if d.get("type") != "disk":
+                continue
+            name = d.get("name") or ""
+            if name.startswith("zram") or name.startswith("loop") or name.startswith("ram"):
+                continue
+            disks.append(d)
+        return disks
+
+    def read_disk(self, path: str) -> Disk | None:
+        # parted gives canonical geometry and free spaces.
+        pr = sh(["parted", "-sm", path, "unit", "MiB", "print", "free"], root=True)
+        if pr.returncode != 0:
+            self.last_error = (pr.stderr or pr.stdout).strip()
+            return None
+        model = path
+        size_bytes = 0
+        transport = ""
+        sector = 512
+        phys = 512
+        pttype = "unknown"
+        parts: list[Partition] = []
+        for line in pr.stdout.splitlines():
+            line = line.strip().strip(";")
+            if not line:
+                continue
+            if line.startswith("BYT;"):
+                continue
+            fields = line.split(":")
+            # disk line: /dev/nvme0n1:238475MiB:nvme:512:512:gpt:...;
+            if len(fields) >= 7 and fields[0] == path:
+                size_bytes = int(parse_mib(fields[1]) or 0) * 1024 * 1024
+                transport = fields[2]
+                sector = int(float(fields[3])) if fields[3] else 512
+                phys = int(float(fields[4])) if fields[4] else 512
+                pttype = fields[5] or "unknown"
+                model = fields[6] if len(fields) > 6 and fields[6] else path
+                continue
+            # partition/free line: 1:1.00MiB:301MiB:300MiB:fat32:EFI System Partition:boot, esp;
+            if len(fields) >= 5 and fields[0] not in ("BYT", path):
+                num_raw, start_raw, end_raw, size_raw = fields[:4]
+                fs = fields[4] if len(fields) > 4 else ""
+                name = fields[5] if len(fields) > 5 else ""
+                flags_raw = fields[6] if len(fields) > 6 else ""
+                start = parse_mib(start_raw) or 0.0
+                end = parse_mib(end_raw) or 0.0
+                size = int((parse_mib(size_raw) or 0.0) * 1024 * 1024)
+                flags = [f.strip() for f in flags_raw.split(",") if f.strip()]
+                if num_raw == "free":
+                    parts.append(Partition(None, None, "unallocated", start, end, size, "", "", [], "free"))
+                else:
+                    try:
+                        num = int(num_raw)
+                    except Exception:
+                        continue
+                    parts.append(Partition(num, part_path(path, num), name or "", start, end, size, fs or "", "", flags, [], "partition"))
+
+        # enrich with lsblk metadata
+        info = self.lsblk_info(path)
+        bypath = {p.get("path"): p for p in info.get("children", []) if p.get("type") == "part"}
+        for part in parts:
+            if part.kind != "partition":
+                continue
+            meta = bypath.get(part.path or "", {})
+            part.label = meta.get("label") or ""
+            part.partlabel = meta.get("partlabel") or part.name
+            part.fs = part.fs or (meta.get("fstype") or "")
+            mps = meta.get("mountpoints") or []
+            part.mounted = [m for m in mps if m]
+            if not part.name:
+                part.name = part.partlabel or part.label
+
+        # merge adjacent free spaces and sort
+        parts.sort(key=lambda p: (p.start_mib, p.end_mib))
+        return Disk(path, model, size_bytes, transport, pttype, sector, phys, parts)
+
+    def lsblk_info(self, path: str) -> dict[str, Any]:
+        p = sh(["lsblk", "-Jb", "-o", "NAME,PATH,TYPE,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS,PARTFLAGS,PARTLABEL,PARTN,PKNAME", path])
+        if p.returncode != 0:
+            return {}
+        try:
+            data = json.loads(p.stdout)
+        except Exception:
+            return {}
+        items = data.get("blockdevices", [])
+        return items[0] if items else {}
+
+    # ---------- pending ops model ----------
+    def ops_for_disk(self, path: str) -> list[Op]:
+        return [o for o in self.pending if o.device == path]
+
+    def apply_pending_to_view(self, disk: Disk) -> list[Partition]:
+        # simple preview: apply structural ops to the in-memory partition list
+        parts = [Partition(**vars(p)) for p in disk.partitions]
+        for op in self.ops_for_disk(disk.path):
+            if op.kind == "delete":
+                parts = [p for p in parts if not (p.kind == "partition" and p.number == op.details.get("number"))]
+            elif op.kind == "new":
+                # remove/trim overlapping free space
+                start = float(op.details["start_mib"])
+                end = float(op.details["end_mib"])
+                new_parts = []
+                for p in parts:
+                    if p.kind != "free":
+                        new_parts.append(p)
+                        continue
+                    if end <= p.start_mib or start >= p.end_mib:
+                        new_parts.append(p)
+                        continue
+                    if start > p.start_mib + 1:
+                        new_parts.append(Partition(None, None, "unallocated", p.start_mib, start, int((start - p.start_mib) * 1024 * 1024), "", "", [], "free"))
+                    if end < p.end_mib - 1:
+                        new_parts.append(Partition(None, None, "unallocated", end, p.end_mib, int((p.end_mib - end) * 1024 * 1024), "", "", [], "free"))
+                new_num = op.details.get("preview_number", 0)
+                fs = op.details.get("fs", "")
+                new_parts.append(Partition(new_num, None, op.details.get("label", "new"), start, end, int((end - start) * 1024 * 1024), fs, "", [], [], "partition"))
+                parts = new_parts
+            elif op.kind == "format":
+                for p in parts:
+                    if p.kind == "partition" and p.number == op.details.get("number"):
+                        p.fs = op.details.get("fs", "")
+                        p.label = op.details.get("label", p.label)
+            elif op.kind == "flag":
+                for p in parts:
+                    if p.kind == "partition" and p.number == op.details.get("number"):
+                        flag = op.details["flag"]
+                        state = op.details["state"]
+                        if state == "on" and flag not in p.flags:
+                            p.flags.append(flag)
+                        if state == "off" and flag in p.flags:
+                            p.flags.remove(flag)
+            elif op.kind == "label":
+                for p in parts:
+                    if p.kind == "partition" and p.number == op.details.get("number"):
+                        p.label = op.details.get("label", p.label)
+                        p.name = p.label or p.name
+            elif op.kind == "resize":
+                for p in parts:
+                    if p.kind == "partition" and p.number == op.details.get("number"):
+                        p.start_mib = float(op.details["start_mib"])
+                        p.end_mib = float(op.details["end_mib"])
+                        p.size_bytes = int((p.end_mib - p.start_mib) * 1024 * 1024)
+        parts.sort(key=lambda p: (p.start_mib, p.end_mib))
+        return parts
+
+    # ---------- UI helpers ----------
+    def disk_label(self, d: dict[str, Any]) -> str:
+        path = d.get("path") or d.get("name")
+        size = human(int(d.get("size") or 0))
+        model = (d.get("model") or "").strip()
+        tran = (d.get("tran") or "").strip()
+        bits = [path, size]
+        if model:
+            bits.append(model)
+        if tran:
+            bits.append(tran)
+        return "  ".join(bits)
+
+    def part_row(self, p: Partition, pending: bool = False) -> str:
+        num = f"{p.number}" if p.number is not None else "-"
+        path = p.path or "pending"
+        fs = p.fs or ("unallocated" if p.kind == "free" else "-")
+        size = human(p.size_bytes)
+        mp = ",".join(p.mounted) if p.mounted else "-"
+        name = p.label or p.partlabel or p.name or ("unallocated" if p.kind == "free" else "")
+        flags = ",".join(p.flags) if p.flags else ""
+        mark = "*" if pending else " "
+        return f"{mark} {num:>3}  {path:<20} {fs:<10} {size:>10}  {name:<18} {mp:<18} {flags}"
+
+    def header_line(self, disk: Disk) -> str:
+        used = sum(p.size_bytes for p in disk.partitions if p.kind == "partition")
+        free = max(0, disk.size_bytes - used)
+        parts = sum(1 for p in disk.partitions if p.kind == "partition")
+        pending = len(self.ops_for_disk(disk.path))
+        return (f"{disk.path}  {human(disk.size_bytes)}  {disk.pttype}  "
+                f"{parts} parts  {human(free)} free  pending: {pending}")
+
+    def target_value(self, p: Partition) -> str:
+        if p.kind == "free":
+            return f"free:{p.start_mib:.2f}:{p.end_mib:.2f}"
+        return f"part:{p.number}"
+
+    def diagram_items(self, disk: Disk) -> list[dict[str, Any]]:
+        pending_nums: set[int] = set()
+        for op in self.ops_for_disk(disk.path):
+            for key in ("number", "preview_number"):
+                val = op.details.get(key)
+                if val is not None:
+                    pending_nums.add(int(val))
+        items = []
+        for p in self.apply_pending_to_view(disk):
+            if p.kind == "free":
+                label = "free"
+                color = DIAGRAM_COLORS["free"]
+            else:
+                label = f"{p.number} {p.fs or '?'} {human(p.size_bytes)}"
+                color = DIAGRAM_COLORS.get((p.fs or "").lower(), "#5a8f6b")
+                if p.number in pending_nums:
+                    color = DIAGRAM_COLORS["pending"]
+            items.append({
+                "label": label,
+                "size": max(float(p.size_bytes) / (1024 * 1024), 0.5),
+                "color": color,
+                "value": self.target_value(p),
+            })
+        return items
+
+    def select_disk(self) -> str | None:
+        disks = self.list_disks()
+        if not disks:
+            message("rparted", self.last_error or "No disks found. Run as root or check permissions.")
+            return None
+        options = [{"label": self.disk_label(d), "value": d.get("path")} for d in disks]
+        sel = 0
+        if self.disk_path:
+            for i, o in enumerate(options):
+                if o["value"] == self.disk_path:
+                    sel = i
+                    break
+        r = ratl_run({
+            "title": "rparted · select device",
+            "width": "86%",
+            "min_width": 72,
+            "max_width": 120,
+            "padding": 0,
+            "children": [
+                {"type": "label", "text": "Select a disk device. Partitioning can destroy data.", "style": {"dim": True}},
+                {"type": "spacer", "height": 1},
+                {"type": "radio", "id": "disk", "activation": "enter", "exit_on_enter": True,
+                 "start_unselected": False, "options": options, "selected": sel},
+            ],
+            "buttons": [
+                {"label": "Close", "action": "cancel"},
+                {"id": "refresh", "label": "Refresh", "action": "submit"},
+                {"label": "Open", "action": "submit", "kind": "primary"},
+            ],
+        })
+        if not r:
+            return None
+        if r.get("button") == "refresh":
+            return self.select_disk()
+        choice = (r.get("values") or {}).get("disk") or ""
+        return choice or None
+    def partition_options(self, disk: Disk, *, include_free: bool = True) -> list[dict[str, str]]:
+        opts = []
+        for p in self.apply_pending_to_view(disk):
+            if p.kind == "free" and not include_free:
+                continue
+            if p.kind == "free":
+                label = f"  -   {'unallocated':<12} {human(p.size_bytes):>10}  {p.start_mib:.1f}-{p.end_mib:.1f} MiB"
+            else:
+                path = p.path or f"(new #{p.number})"
+                fs = p.fs or "-"
+                name = p.label or p.partlabel or ""
+                flags = ",".join(p.flags)
+                label = f"{p.number:>2}  {path:<16} {fs:<10} {human(p.size_bytes):>10}  {name:<14} {flags}"
+            opts.append({"label": label.rstrip(), "value": self.target_value(p)})
+        if not opts:
+            opts = [{"label": "(no partitions)", "value": "none"}]
+        return opts
+
+    def find_partition(self, disk: Disk, number: int) -> Partition | None:
+        for p in self.apply_pending_to_view(disk):
+            if p.kind == "partition" and p.number == number:
+                return p
+        return None
+
+    def find_free(self, disk: Disk, start: float, end: float) -> Partition | None:
+        for p in self.apply_pending_to_view(disk):
+            if p.kind == "free" and abs(p.start_mib - start) < 0.02 and abs(p.end_mib - end) < 0.02:
+                return p
+        return None
+
+    def main_screen(self, disk: Disk) -> dict[str, Any] | None:
+        opts = self.partition_options(disk)
+        selected = 0
+        if self.selected_value:
+            for i, o in enumerate(opts):
+                if o["value"] == self.selected_value:
+                    selected = i
+                    break
+        pending = self.ops_for_disk(disk.path)
+        if pending:
+            shown = "; ".join(f"{i+1}. {o.desc}" for i, o in enumerate(pending[-3:]))
+            pending_text = f"Pending ({len(pending)}): {shown}"
+            if len(pending) > 3:
+                pending_text += f" (+{len(pending)-3} more)"
+        else:
+            pending_text = "Pending: none  |  right-click Actions for partition functions"
+        actions_menu = [
+            {"label": "Info", "value": "info"},
+            {"label": "New partition", "value": "new"},
+            {"label": "Delete", "value": "delete", "kind": "danger"},
+            {"label": "Resize/Move", "value": "resize"},
+            {"label": "Format", "value": "format"},
+            {"label": "Flags", "value": "flags"},
+            {"label": "Name/Label", "value": "label"},
+            {"label": "Undo last", "value": "undo"},
+            {"label": "Clear queue", "value": "clear", "kind": "danger"},
+        ]
+        return ratl_run({
+            "title": f"rparted · {disk.path}",
+            "width": "96%",
+            "min_width": 78,
+            "max_width": 130,
+            "padding": 0,
+            "gap": 0,
+            "children": [
+                {"type": "label", "text": self.header_line(disk)},
+                {"type": "shape_graph", "id": "map", "height": 2, "legend": False,
+                 "items": self.diagram_items(disk)},
+                {"type": "separator"},
+                {"type": "select", "id": "part", "navigation": "options",
+                 "options": opts, "selected": selected},
+                {"type": "label", "text": pending_text, "style": {"dim": True}},
+            ],
+            "buttons": [
+                {"id": "quit", "label": "Quit", "action": "cancel"},
+                {"id": "device", "label": "Device", "action": "submit"},
+                {"id": "actions", "label": "Actions", "action": "submit",
+                 "dropdown_on": "right", "menu": actions_menu},
+                {"id": "apply", "label": f"Apply ({len(pending)})" if pending else "Apply",
+                 "action": "submit", "kind": "danger" if pending else "primary"},
+            ],
+        })
+
+    def selected_target(self, result: dict[str, Any]) -> tuple[str, Any]:
+        v = (result.get("values") or {}).get("part", "none")
+        if v.startswith("part:"):
+            try:
+                return "part", int(v.split(":", 1)[1])
+            except Exception:
+                return "none", None
+        if v.startswith("free:"):
+            _, a, b = v.split(":", 2)
+            return "free", (float(a), float(b))
+        return "none", None
+    # ---------- actions ----------
+    def action_info(self, disk: Disk, target: tuple[str, Any]) -> None:
+        kind, val = target
+        if kind == "part":
+            p = self.find_partition(disk, int(val))
+            if not p:
+                message("Partition info", "Partition not found.")
+                return
+            mounted = ", ".join(p.mounted) if p.mounted else "(not mounted)"
+            flags = ", ".join(p.flags) if p.flags else "(none)"
+            txt = (
+                f"Path: {p.path}\n"
+                f"Partition: {p.number}\n"
+                f"Name: {p.partlabel or p.name or '-'}\n"
+                f"Label: {p.label or '-'}\n"
+                f"File system: {p.fs or '-'}\n"
+                f"Size: {human(p.size_bytes)} ({p.size_bytes} B)\n"
+                f"Start: {p.start_mib:.2f} MiB\nEnd: {p.end_mib:.2f} MiB\n"
+                f"Flags: {flags}\n"
+                f"Mounted: {mounted}\n"
+            )
+            message("Partition information", txt, width="72%")
+        elif kind == "free":
+            start, end = val
+            size = int((end - start) * 1024 * 1024)
+            message("Unallocated space", f"Start: {start:.2f} MiB\nEnd: {end:.2f} MiB\nSize: {human(size)}")
+        else:
+            message("Information", "No selection.")
+
+    def action_new(self, disk: Disk, target: tuple[str, Any]) -> None:
+        kind, val = target
+        if kind != "free":
+            message("New partition", "Select an unallocated space first.")
+            return
+        start, end = val
+        max_size = max(1, int(end - start))
+        fs_options = []
+        for label, value, tool in FS_CHOICES:
+            note = "" if (tool is None or have(tool)) else " (missing tool)"
+            fs_options.append({"label": label + note, "value": value})
+        r = ratl_run({
+            "title": "Create new partition",
+            "width": "76%",
+            "min_width": 64,
+            "max_width": 110,
+            "padding": 0,
+            "children": [
+                {"type": "label", "text": f"Unallocated: {start:.2f} MiB -> {end:.2f} MiB ({human(int((end-start)*1024*1024))})"},
+                {"type": "spacer", "height": 1},
+                {"type": "text", "id": "start", "label": "Free space before (MiB)", "value": "1"},
+                {"type": "text", "id": "size", "label": "New size (MiB)", "value": str(max(1, max_size - 2))},
+                {"type": "select", "id": "fs", "label": "File system", "options": fs_options, "selected": 1},
+                {"type": "text", "id": "label", "label": "Partition name/label (optional)", "value": ""},
+                {"type": "label", "text": "The operation is queued. Nothing is written until Apply all.", "style": {"dim": True}},
+            ],
+            "buttons": [
+                {"label": "Cancel", "action": "cancel"},
+                {"label": "Reset", "action": "reset"},
+                {"label": "Add to queue", "action": "submit", "kind": "primary"},
+            ],
+        })
+        if not r:
+            return
+        vals = r.get("values") or {}
+        try:
+            before = float(vals.get("start", "1") or "1")
+            size_mib = float(vals.get("size", "0") or "0")
+        except Exception:
+            message("New partition", "Size values must be numbers (MiB).")
+            return
+        if before < 0 or size_mib <= 0:
+            message("New partition", "Invalid size.")
+            return
+        p_start = start + before
+        p_end = p_start + size_mib
+        if p_start < start or p_end > end + 0.01:
+            message("New partition", "Requested partition does not fit in the selected free space.")
+            return
+        fs = vals.get("fs", "unformatted")
+        tool = {v: t for _, v, t in FS_CHOICES}.get(fs)
+        if tool and not have(tool):
+            if not confirm("Missing tool", f"{tool} is not installed. Queue the partition anyway (format will fail on apply)?", "Queue anyway"):
+                return
+        next_num = self.preview_next_number(disk)
+        self.pending.append(Op("new", f"Create {fs} partition {p_start:.2f}-{p_end:.2f} MiB on {disk.path}", disk.path,
+                               {"start_mib": p_start, "end_mib": p_end, "fs": fs, "label": (vals.get('label') or '').strip(), "preview_number": next_num}))
+
+    def preview_next_number(self, disk: Disk) -> int:
+        nums = [p.number for p in self.apply_pending_to_view(disk) if p.kind == "partition" and p.number]
+        return (max(nums) + 1) if nums else 1
+
+    def action_delete(self, disk: Disk, target: tuple[str, Any]) -> None:
+        kind, val = target
+        if kind != "part":
+            message("Delete partition", "Select a partition first.")
+            return
+        p = self.find_partition(disk, int(val))
+        if not p:
+            message("Delete partition", "Partition not found.")
+            return
+        if p.mounted:
+            message("Delete partition", f"{p.path} is mounted ({', '.join(p.mounted)}). Unmount it before queueing deletion.")
+            return
+        if not confirm("Delete partition", f"Queue deletion of {p.path} ({p.fs or 'unknown'}, {human(p.size_bytes)})?\nThis will be applied only after Apply all.", "Queue delete", danger=True):
+            return
+        self.pending.append(Op("delete", f"Delete partition {p.path}", disk.path, {"number": p.number, "path": p.path}))
+
+    def action_format(self, disk: Disk, target: tuple[str, Any]) -> None:
+        kind, val = target
+        if kind != "part":
+            message("Format partition", "Select a partition first.")
+            return
+        p = self.find_partition(disk, int(val))
+        if not p:
+            message("Format partition", "Partition not found.")
+            return
+        if p.mounted:
+            message("Format partition", f"{p.path} is mounted ({', '.join(p.mounted)}). Unmount it before formatting.")
+            return
+        fs_options = []
+        sel = 0
+        for i, (label, value, tool) in enumerate(FS_CHOICES):
+            note = "" if (tool is None or have(tool)) else " (missing tool)"
+            if value == (p.fs or ""):
+                sel = i
+            fs_options.append({"label": label + note, "value": value})
+        r = ratl_run({
+            "title": f"Format {p.path}",
+            "width": "70%",
+            "min_width": 56,
+            "max_width": 100,
+            "padding": 0,
+            "children": [
+                {"type": "label", "text": f"Partition: {p.path}  Current: {p.fs or '-'}  Size: {human(p.size_bytes)}"},
+                {"type": "select", "id": "fs", "label": "New file system", "options": fs_options, "selected": sel},
+                {"type": "text", "id": "label", "label": "Label (optional)", "value": p.label or p.partlabel or ""},
+                {"type": "label", "text": "Formatting destroys data on the partition. Queued until Apply all.", "style": {"dim": True, "fg": "#d97583"}},
+            ],
+            "buttons": [
+                {"label": "Cancel", "action": "cancel"},
+                {"label": "Reset", "action": "reset:label"},
+                {"label": "Add to queue", "action": "submit", "kind": "primary"},
+            ],
+        })
+        if not r:
+            return
+        vals = r.get("values") or {}
+        fs = vals.get("fs", "unformatted")
+        tool = {v: t for _, v, t in FS_CHOICES}.get(fs)
+        if tool and not have(tool):
+            if not confirm("Missing tool", f"{tool} is not installed. Queue format anyway?", "Queue anyway"):
+                return
+        self.pending.append(Op("format", f"Format {p.path} as {fs}", disk.path, {"number": p.number, "path": p.path, "fs": fs, "label": (vals.get('label') or '').strip()}))
+
+    def action_resize(self, disk: Disk, target: tuple[str, Any]) -> None:
+        kind, val = target
+        if kind != "part":
+            message("Resize/Move", "Select a partition first.")
+            return
+        p = self.find_partition(disk, int(val))
+        if not p:
+            message("Resize/Move", "Partition not found.")
+            return
+        if p.mounted:
+            message("Resize/Move", f"{p.path} is mounted. Unmount before resize/move.\nMounted at: {', '.join(p.mounted)}")
+            return
+        r = ratl_run({
+            "title": f"Resize/Move {p.path}",
+            "width": "72%",
+            "min_width": 58,
+            "max_width": 104,
+            "padding": 0,
+            "children": [
+                {"type": "label", "text": f"Partition: {p.path}  FS: {p.fs or '-'}  Size: {human(p.size_bytes)}"},
+                {"type": "label", "text": f"Current: {p.start_mib:.2f} MiB -> {p.end_mib:.2f} MiB", "style": {"dim": True}},
+                {"type": "text", "id": "start", "label": "New start (MiB)", "value": f"{p.start_mib:.2f}"},
+                {"type": "text", "id": "end", "label": "New end (MiB)", "value": f"{p.end_mib:.2f}"},
+                {"type": "label", "text": "Filesystem grow/shrink uses available *progs (resize2fs/xfs_growfs/ntfsresize/btrfs). Move is risky.", "style": {"dim": True}},
+            ],
+            "buttons": [
+                {"label": "Cancel", "action": "cancel"},
+                {"label": "Reset", "action": "reset"},
+                {"label": "Add to queue", "action": "submit", "kind": "primary"},
+            ],
+        })
+        if not r:
+            return
+        vals = r.get("values") or {}
+        try:
+            start = float(vals.get("start", "0"))
+            end = float(vals.get("end", "0"))
+        except Exception:
+            message("Resize/Move", "Start/end must be numbers (MiB).")
+            return
+        if end <= start:
+            message("Resize/Move", "End must be greater than start.")
+            return
+        # basic bounds: disk
+        if start < 1 or end > mib(disk.size_bytes):
+            message("Resize/Move", "Requested range is outside the device.")
+            return
+        self.pending.append(Op("resize", f"Resize/Move {p.path} to {start:.2f}-{end:.2f} MiB", disk.path,
+                               {"number": p.number, "path": p.path, "fs": p.fs, "old_start": p.start_mib, "old_end": p.end_mib, "start_mib": start, "end_mib": end}))
+    def action_device(self, disk: Disk) -> None:
+        r = ratl_run({
+            "title": "Device operations",
+            "width": "68%",
+            "min_width": 56,
+            "max_width": 96,
+            "padding": 0,
+            "children": [
+                {"type": "label", "text": f"Device: {disk.path}  Table: {disk.pttype}"},
+                {"type": "spacer", "height": 1},
+                {"type": "radio", "id": "action", "activation": "enter", "exit_on_enter": True,
+                 "start_unselected": False, "selected": 0, "options": [
+                    {"label": "Create new partition table (GPT)", "value": "gpt"},
+                    {"label": "Create new partition table (msdos)", "value": "msdos"},
+                    {"label": "Manage partition flags", "value": "flags"},
+                    {"label": "Set partition name/label", "value": "label"},
+                 ]},
+            ],
+            "buttons": [
+                {"label": "Back", "action": "cancel"},
+                {"label": "Select", "action": "submit", "kind": "primary"},
+            ],
+        })
+        if not r:
+            return
+        action = (r.get("values") or {}).get("action")
+        if action in ("gpt", "msdos"):
+            self.action_mklabel(disk, action)
+        elif action == "flags":
+            self.action_flags(disk)
+        elif action == "label":
+            self.action_label(disk)
+
+    def action_mklabel(self, disk: Disk, pttype: str) -> None:
+        if self.ops_for_disk(disk.path):
+            if not confirm("New partition table", "This will clear the pending queue for this disk and queue a new partition table. Continue?", "Continue", danger=True):
+                return
+            self.pending = [o for o in self.pending if o.device != disk.path]
+        if not confirm("New partition table", f"Queue creation of a new {pttype} partition table on {disk.path}?\nThis erases all existing partition entries when applied.", "Queue", danger=True):
+            return
+        self.pending.append(Op("mklabel", f"Create new {pttype} partition table on {disk.path}", disk.path, {"pttype": pttype}))
+
+    def action_flags(self, disk: Disk) -> None:
+        parts = [p for p in self.apply_pending_to_view(disk) if p.kind == "partition"]
+        if not parts:
+            message("Flags", "No partitions.")
+            return
+        opts = [{"label": f"{p.number} {p.path} ({','.join(p.flags) or 'no flags'})", "value": str(p.number)} for p in parts]
+        r = ratl_run({
+            "title": "Manage flags",
+            "width": "72%", "min_width": 60, "max_width": 100, "padding": 0,
+            "children": [
+                {"type": "label", "text": "Select partition and flag to toggle (queued until Apply)."},
+                {"type": "select", "id": "part", "label": "Partition", "options": opts, "selected": 0},
+                {"type": "select", "id": "flag", "label": "Flag", "options": [{"label": f, "value": f} for f in FLAG_CHOICES], "selected": 0},
+                {"type": "select", "id": "state", "label": "State", "options": [{"label": "on", "value": "on"}, {"label": "off", "value": "off"}], "selected": 0},
+            ],
+            "buttons": [{"label": "Cancel", "action": "cancel"}, {"label": "Add to queue", "action": "submit", "kind": "primary"}],
+        })
+        if not r:
+            return
+        vals = r.get("values") or {}
+        try:
+            num = int(vals.get("part", "0"))
+        except Exception:
+            return
+        flag = vals.get("flag", "boot")
+        state = vals.get("state", "on")
+        p = self.find_partition(disk, num)
+        if not p:
+            return
+        self.pending.append(Op("flag", f"Set flag {flag}={state} on {p.path}", disk.path, {"number": num, "path": p.path, "flag": flag, "state": state}))
+
+    def action_label(self, disk: Disk) -> None:
+        parts = [p for p in self.apply_pending_to_view(disk) if p.kind == "partition"]
+        if not parts:
+            message("Label", "No partitions.")
+            return
+        opts = [{"label": f"{p.number} {p.path} ({p.label or p.partlabel or '-'})", "value": str(p.number)} for p in parts]
+        r = ratl_run({
+            "title": "Set partition name/label",
+            "width": "72%", "min_width": 60, "max_width": 100, "padding": 0,
+            "children": [
+                {"type": "select", "id": "part", "label": "Partition", "options": opts, "selected": 0},
+                {"type": "text", "id": "label", "label": "New name/label", "value": ""},
+                {"type": "label", "text": "For GPT this sets the partition name (parted name). Filesystem labels use format.", "style": {"dim": True}},
+            ],
+            "buttons": [{"label": "Cancel", "action": "cancel"}, {"label": "Add to queue", "action": "submit", "kind": "primary"}],
+        })
+        if not r:
+            return
+        vals = r.get("values") or {}
+        try:
+            num = int(vals.get("part", "0"))
+        except Exception:
+            return
+        label = (vals.get("label") or "").strip()
+        p = self.find_partition(disk, num)
+        if not p:
+            return
+        self.pending.append(Op("label", f"Set name on {p.path} to '{label}'", disk.path, {"number": num, "path": p.path, "label": label}))
+    # ---------- apply ----------
+    def action_apply(self, disk: Disk) -> None:
+        ops = self.ops_for_disk(disk.path)
+        if not ops:
+            message("Apply operations", "No pending operations for this device.")
+            return
+        text = "The following operations will be executed in order:\n\n" + "\n".join(f"{i+1}. {o.desc}" for i, o in enumerate(ops))
+        text += "\n\nThis may destroy data. Continue?"
+        if not confirm("Apply all operations", text, "Apply", danger=True):
+            return
+        # run
+        log = []
+        ok_all = True
+        for i, op in enumerate(list(ops), 1):
+            rc, out = self.apply_one(op)
+            log.append(f"[{i}/{len(ops)}] {op.desc}\n$ rc={rc}\n{out.strip()}")
+            if rc != 0:
+                ok_all = False
+                log.append("--- STOPPED on error ---")
+                # drop applied ops up to failure-1
+                # keep failing op and after it
+                remaining = ops[i-1:]
+                self.pending = [o for o in self.pending if o.device != disk.path] + remaining
+                break
+        else:
+            # all ok: remove ops for disk
+            self.pending = [o for o in self.pending if o.device != disk.path]
+        # refresh partition info in kernel
+        sh(["partprobe", disk.path], root=True)
+        sh(["udevadm", "settle"], root=True)
+        report = "\n\n".join(log[-12:])
+        if ok_all:
+            message("Apply completed", "All operations completed successfully.\n\n" + report, width="92%")
+        else:
+            message("Apply failed", "An operation failed. Remaining operations were kept in the queue.\n\n" + report, width="96%")
+
+    def apply_one(self, op: Op) -> tuple[int, str]:
+        if op.kind == "mklabel":
+            p = sh(["parted", "-s", op.device, "mklabel", op.details["pttype"]], root=True)
+            return p.returncode, (p.stdout + p.stderr)
+        if op.kind == "delete":
+            p = sh(["parted", "-s", op.device, "rm", str(op.details["number"])], root=True)
+            return p.returncode, (p.stdout + p.stderr)
+        if op.kind == "new":
+            fs = op.details.get("fs", "")
+            parted_fs = {
+                "ext4": "ext4", "ext3": "ext3", "ext2": "ext2", "btrfs": "btrfs",
+                "xfs": "xfs", "f2fs": "f2fs", "ntfs": "ntfs", "fat32": "fat32",
+                "exfat": "ntfs", "linux-swap": "linux-swap", "unformatted": "",
+            }.get(fs, "")
+            start = f"{op.details['start_mib']:.2f}MiB"
+            end = f"{op.details['end_mib']:.2f}MiB"
+            cmd = ["parted", "-s", "-a", "optimal", op.device, "mkpart", "primary", parted_fs, start, end]
+            # GPT name is separate; primary is harmless for parted mkpart
+            if not parted_fs:
+                cmd = ["parted", "-s", "-a", "optimal", op.device, "mkpart", "primary", start, end]
+            p = sh(cmd, root=True)
+            out = p.stdout + p.stderr
+            if p.returncode != 0:
+                return p.returncode, out
+            # find created partition number (last partition)
+            new_num = self.detect_last_partnum(op.device)
+            if new_num is None:
+                return 1, out + "\nCould not determine created partition number."
+            part = part_path(op.device, new_num)
+            if fs and fs != "unformatted":
+                rc, o2 = self.mkfs(part, fs, op.details.get("label") or "")
+                out += "\n" + o2
+                if rc != 0:
+                    return rc, out
+            elif op.details.get("label"):
+                # name only (GPT)
+                p2 = sh(["parted", "-s", op.device, "name", str(new_num), op.details["label"]], root=True)
+                out += "\n" + p2.stdout + p2.stderr
+                return p2.returncode, out
+            if op.details.get("label") and fs in ("fat32", "ntfs", "ext2", "ext3", "ext4", "btrfs", "xfs", "exfat"):
+                # also set GPT partition name where supported
+                sh(["parted", "-s", op.device, "name", str(new_num), op.details["label"]], root=True)
+            return 0, out
+        if op.kind == "format":
+            path = op.details.get("path") or part_path(op.device, int(op.details["number"]))
+            return self.mkfs(path, op.details.get("fs", "unformatted"), op.details.get("label") or "")
+        if op.kind == "flag":
+            p = sh(["parted", "-s", op.device, "set", str(op.details["number"]), op.details["flag"], op.details["state"]], root=True)
+            return p.returncode, p.stdout + p.stderr
+        if op.kind == "label":
+            p = sh(["parted", "-s", op.device, "name", str(op.details["number"]), op.details.get("label", "")], root=True)
+            return p.returncode, p.stdout + p.stderr
+        if op.kind == "resize":
+            return self.apply_resize(op)
+        return 1, f"unknown operation: {op.kind}"
+
+    def detect_last_partnum(self, device: str) -> int | None:
+        p = sh(["parted", "-sm", device, "unit", "MiB", "print"], root=True)
+        if p.returncode != 0:
+            return None
+        nums = []
+        for line in p.stdout.splitlines():
+            line = line.strip().strip(";")
+            if not line or line.startswith("BYT;") or line.startswith(device + ":"):
+                continue
+            f = line.split(":")
+            if f and f[0].isdigit():
+                nums.append(int(f[0]))
+        return max(nums) if nums else None
+
+    def mkfs(self, path: str, fs: str, label: str) -> tuple[int, str]:
+        if fs == "unformatted" or not fs:
+            return 0, f"No filesystem created for {path} (unformatted)."
+        label = label or ""
+        cmds: list[list[str]] = []
+        if fs == "ext4":
+            cmds.append(["mkfs.ext4", "-F"] + (["-L", label] if label else []) + [path])
+        elif fs == "ext3":
+            cmds.append(["mkfs.ext3", "-F"] + (["-L", label] if label else []) + [path])
+        elif fs == "ext2":
+            cmds.append(["mkfs.ext2", "-F"] + (["-L", label] if label else []) + [path])
+        elif fs == "btrfs":
+            cmds.append(["mkfs.btrfs", "-f"] + (["-L", label] if label else []) + [path])
+        elif fs == "xfs":
+            cmds.append(["mkfs.xfs", "-f"] + (["-L", label] if label else []) + [path])
+        elif fs == "f2fs":
+            cmds.append(["mkfs.f2fs", "-f"] + (["-l", label] if label else []) + [path])
+        elif fs == "ntfs":
+            cmds.append(["mkfs.ntfs", "-F"] + (["-L", label] if label else []) + [path])
+        elif fs == "fat32":
+            cmds.append(["mkfs.vfat", "-F", "32"] + (["-n", label[:11]] if label else []) + [path])
+        elif fs == "exfat":
+            cmds.append(["mkfs.exfat"] + (["-n", label] if label else []) + [path])
+        elif fs == "linux-swap":
+            cmds.append(["mkswap"] + (["-L", label] if label else []) + [path])
+        else:
+            return 1, f"Unsupported filesystem: {fs}"
+        if not have(cmds[0][0]):
+            return 127, f"Missing tool: {cmds[0][0]}"
+        p = sh(cmds[0], root=True)
+        return p.returncode, (p.stdout + p.stderr)
+    def apply_resize(self, op: Op) -> tuple[int, str]:
+        # Best-effort resize. Supports common fs grow/shrink tools where safe.
+        path = op.details.get("path") or part_path(op.device, int(op.details["number"]))
+        fs = (op.details.get("fs") or "").lower()
+        old_start = float(op.details["old_start"])
+        old_end = float(op.details["old_end"])
+        start = float(op.details["start_mib"])
+        end = float(op.details["end_mib"])
+        old_size = old_end - old_start
+        new_size = end - start
+        out = []
+        # Move not supported safely in this minimal implementation.
+        if abs(start - old_start) > 0.02:
+            return 1, "Moving partition start is not implemented (risky). Only in-place end resize is supported right now."
+        if fs in ("ext4", "ext3", "ext2"):
+            # shrink filesystem before partition shrink; grow after partition grow
+            if new_size < old_size - 0.02:
+                if not have("resize2fs"):
+                    return 127, "resize2fs not found (install e2fsprogs)"
+                # e2fsck required
+                p = sh(["e2fsck", "-f", "-y", path], root=True)
+                out.append(p.stdout + p.stderr)
+                if p.returncode not in (0, 1):
+                    return p.returncode, "\n".join(out)
+                target_k = int(new_size * 1024)  # MiB -> KiB approx
+                p = sh(["resize2fs", path, f"{target_k}K"], root=True)
+                out.append(p.stdout + p.stderr)
+                if p.returncode != 0:
+                    return p.returncode, "\n".join(out)
+            # resize partition
+            p = sh(["parted", "-s", op.device, "resizepart", str(op.details["number"]), f"{end:.2f}MiB"], root=True)
+            out.append(p.stdout + p.stderr)
+            if p.returncode != 0:
+                return p.returncode, "\n".join(out)
+            if new_size > old_size + 0.02:
+                if not have("resize2fs"):
+                    return 127, "resize2fs not found (install e2fsprogs)"
+                p = sh(["resize2fs", path], root=True)
+                out.append(p.stdout + p.stderr)
+                return p.returncode, "\n".join(out)
+            return 0, "\n".join(out)
+        if fs in ("ntfs",):
+            if abs(start - old_start) > 0.02:
+                return 1, "NTFS move not implemented."
+            if new_size < old_size - 0.02:
+                if not have("ntfsresize"):
+                    return 127, "ntfsresize not found (install ntfs-3g/ntfsprogs)"
+                # shrink fs first
+                p = sh(["ntfsresize", "--force", "--size", f"{int(new_size*1024*1024)}", path], root=True, input_text="y\n")
+                out.append(p.stdout + p.stderr)
+                if p.returncode != 0:
+                    return p.returncode, "\n".join(out)
+            p = sh(["parted", "-s", op.device, "resizepart", str(op.details["number"]), f"{end:.2f}MiB"], root=True)
+            out.append(p.stdout + p.stderr)
+            if p.returncode != 0:
+                return p.returncode, "\n".join(out)
+            if new_size > old_size + 0.02:
+                if not have("ntfsresize"):
+                    return 127, "ntfsresize not found (install ntfs-3g/ntfsprogs)"
+                p = sh(["ntfsresize", "--force", path], root=True, input_text="y\n")
+                out.append(p.stdout + p.stderr)
+                return p.returncode, "\n".join(out)
+            return 0, "\n".join(out)
+        if fs in ("btrfs", "xfs", "linux-swap", "fat32", "exfat", "f2fs", ""):
+            # partition-only resize for grow cases / limited support
+            if new_size < old_size - 0.02 and fs in ("xfs",):
+                return 1, "XFS cannot be shrunk."
+            p = sh(["parted", "-s", op.device, "resizepart", str(op.details["number"]), f"{end:.2f}MiB"], root=True)
+            out.append(p.stdout + p.stderr)
+            if p.returncode != 0:
+                return p.returncode, "\n".join(out)
+            if new_size > old_size + 0.02 and fs == "xfs":
+                # needs mountpoint to grow; we can't safely auto-mount
+                return 1, "Partition resized, but XFS grow requires mounting and xfs_growfs <mountpoint>."
+            if new_size > old_size + 0.02 and fs == "btrfs":
+                return 1, "Partition resized, but Btrfs grow requires mounting and btrfs filesystem resize max <mountpoint>."
+            return 0, "\n".join(out)
+        # generic
+        p = sh(["parted", "-s", op.device, "resizepart", str(op.details["number"]), f"{end:.2f}MiB"], root=True)
+        out.append(p.stdout + p.stderr)
+        return p.returncode, "\n".join(out)
+
+
+def part_path(disk: str, num: int) -> str:
+    if disk.endswith(tuple("0123456789")) and ("/nvme" in disk or "/mmcblk" in disk or "/loop" in disk):
+        return f"{disk}p{num}"
+    return f"{disk}{num}"
+
+
+def main() -> int:
+    need_tty()
+    if not have("parted"):
+        die("parted is not installed")
+    if not have("lsblk"):
+        die("lsblk is not installed")
+    app = App()
+    app.disk_path = app.select_disk()
+    if not app.disk_path:
+        return 0
+    while True:
+        disk = app.read_disk(app.disk_path)
+        if not disk:
+            message("rparted", app.last_error or f"Could not read {app.disk_path}")
+            # allow selecting another device
+            app.disk_path = app.select_disk()
+            if not app.disk_path:
+                return 0
+            continue
+        r = app.main_screen(disk)
+        if not r:
+            return 0
+        btn = r.get("button") or ""
+        target = app.selected_target(r)
+        if btn.startswith("__graph:map:"):
+            app.selected_value = btn.split(":", 2)[2]
+            r.setdefault("values", {})["part"] = app.selected_value
+            continue
+        if btn.startswith("__menu:actions:"):
+            btn = btn.split(":", 2)[2]
+        if btn in ("", "actions"):
+            btn = "info"
+
+        if btn == "quit":
+            if app.pending and not confirm("Quit", "There are pending operations. Quit without applying?", "Quit", danger=True):
+                continue
+            return 0
+        elif btn == "device":
+            new = app.select_disk()
+            if new:
+                app.disk_path = new
+                app.selected_value = None
+        elif btn == "undo":
+            for i in range(len(app.pending) - 1, -1, -1):
+                if app.pending[i].device == disk.path:
+                    app.pending.pop(i)
+                    break
+        elif btn == "clear":
+            if app.ops_for_disk(disk.path):
+                if confirm("Clear operations", "Clear all pending operations for this device?", "Clear", danger=True):
+                    app.pending = [o for o in app.pending if o.device != disk.path]
+        elif btn == "apply":
+            app.action_apply(disk)
+        elif btn == "new":
+            app.action_new(disk, target)
+        elif btn == "delete":
+            app.action_delete(disk, target)
+        elif btn == "resize":
+            app.action_resize(disk, target)
+        elif btn == "format":
+            app.action_format(disk, target)
+        elif btn == "flags":
+            app.action_flags(disk)
+        elif btn == "label":
+            app.action_label(disk)
+        elif btn in ("gpt", "msdos"):
+            app.action_mklabel(disk, btn)
+        elif btn == "info":
+            app.action_info(disk, target)
+        elif btn.startswith("__radio:part"):
+            app.action_info(disk, target)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
