@@ -506,23 +506,48 @@ class App:
             return self.select_disk()
         choice = (r.get("values") or {}).get("disk") or ""
         return choice or None
-    def partition_options(self, disk: Disk, *, include_free: bool = True) -> list[dict[str, str]]:
-        opts = []
+    def partition_options(self, disk: Disk, *, include_free: bool = True) -> tuple[str, list[dict[str, str]]]:
+        rows = []
         for p in self.apply_pending_to_view(disk):
             if p.kind == "free" and not include_free:
                 continue
             if p.kind == "free":
-                label = f"  -   {'unallocated':<12} {human(p.size_bytes):>10}  {p.start_mib:.1f}-{p.end_mib:.1f} MiB"
+                rows.append({
+                    "num": "-",
+                    "path": "unallocated",
+                    "fs": "-",
+                    "size": human(p.size_bytes),
+                    "name": f"{p.start_mib:.1f}-{p.end_mib:.1f} MiB",
+                    "flags": "",
+                    "value": self.target_value(p),
+                })
             else:
-                path = p.path or f"(new #{p.number})"
-                fs = p.fs or "-"
-                name = p.label or p.partlabel or ""
-                flags = ",".join(p.flags)
-                label = f"{p.number:>2}  {path:<16} {fs:<10} {human(p.size_bytes):>10}  {name:<14} {flags}"
-            opts.append({"label": label.rstrip(), "value": self.target_value(p)})
-        if not opts:
-            opts = [{"label": "(no partitions)", "value": "none"}]
-        return opts
+                rows.append({
+                    "num": str(p.number),
+                    "path": p.path or f"(new #{p.number})",
+                    "fs": p.fs or "-",
+                    "size": human(p.size_bytes),
+                    "name": p.label or p.partlabel or "",
+                    "flags": ",".join(p.flags),
+                    "value": self.target_value(p),
+                })
+        if not rows:
+            return "", [{"label": "(no partitions)", "value": "none"}]
+
+        wn = max(len("#"), max(len(r["num"]) for r in rows))
+        wp = max(len("Path"), max(len(r["path"]) for r in rows))
+        wf = max(len("FS"), max(len(r["fs"]) for r in rows))
+        ws = max(len("Size"), max(len(r["size"]) for r in rows))
+        wl = max(len("Name/Label"), max(len(r["name"]) for r in rows))
+
+        header = f"{'#':>{wn}}  {'Path':<{wp}}  {'FS':<{wf}}  {'Size':>{ws}}  {'Name/Label':<{wl}}  Flags"
+        opts = []
+        for r in rows:
+            label = (
+                f"{r['num']:>{wn}}  {r['path']:<{wp}}  {r['fs']:<{wf}}  {r['size']:>{ws}}  {r['name']:<{wl}}  {r['flags']}"
+            ).rstrip()
+            opts.append({"label": label, "value": r["value"]})
+        return header, opts
 
     def find_partition(self, disk: Disk, number: int) -> Partition | None:
         for p in self.apply_pending_to_view(disk):
@@ -537,7 +562,7 @@ class App:
         return None
 
     def main_screen(self, disk: Disk) -> dict[str, Any] | None:
-        opts = self.partition_options(disk)
+        table_header, opts = self.partition_options(disk)
         selected = 0
         if self.selected_value:
             for i, o in enumerate(opts):
@@ -575,6 +600,7 @@ class App:
                 {"type": "shape_graph", "id": "map", "height": 2, "legend": False,
                  "items": self.diagram_items(disk)},
                 {"type": "separator"},
+                {"type": "label", "text": table_header, "style": {"dim": True}},
                 {"type": "select", "id": "part", "navigation": "options",
                  "options": opts, "selected": selected},
                 {"type": "label", "text": pending_text, "style": {"dim": True}},
@@ -583,7 +609,7 @@ class App:
                 {"id": "quit", "label": "Quit", "action": "cancel"},
                 {"id": "device", "label": "Device", "action": "submit"},
                 {"id": "actions", "label": "Actions", "action": "submit",
-                 "dropdown_on": "right", "menu": actions_menu},
+                 "dropdown_on": "both", "menu": actions_menu},
                 {"id": "apply", "label": f"Apply ({len(pending)})" if pending else "Apply",
                  "action": "submit", "kind": "danger" if pending else "primary"},
             ],
