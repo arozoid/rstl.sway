@@ -585,6 +585,7 @@ class App:
             {"label": "Format", "value": "format"},
             {"label": "Flags", "value": "flags"},
             {"label": "Name/Label", "value": "label"},
+            {"label": "Show queue", "value": "queue"},
             {"label": "Undo last", "value": "undo"},
             {"label": "Clear queue", "value": "clear", "kind": "danger"},
         ]
@@ -710,12 +711,37 @@ class App:
             if not confirm("Missing tool", f"{tool} is not installed. Queue the partition anyway (format will fail on apply)?", "Queue anyway"):
                 return
         next_num = self.preview_next_number(disk)
-        self.pending.append(Op("new", f"Create {fs} partition {p_start:.2f}-{p_end:.2f} MiB on {disk.path}", disk.path,
+        self.queue_op(disk, Op("new", f"Create {fs} partition {p_start:.2f}-{p_end:.2f} MiB on {disk.path}", disk.path,
                                {"start_mib": p_start, "end_mib": p_end, "fs": fs, "label": (vals.get('label') or '').strip(), "preview_number": next_num}))
 
     def preview_next_number(self, disk: Disk) -> int:
         nums = [p.number for p in self.apply_pending_to_view(disk) if p.kind == "partition" and p.number]
         return (max(nums) + 1) if nums else 1
+
+    def queue_op(self, disk: Disk, op: Op) -> None:
+        self.pending.append(op)
+        self.show_pending_preview(disk, op)
+
+    def show_pending_preview(self, disk: Disk, last: Op | None = None) -> None:
+        ops = self.ops_for_disk(disk.path)
+        lines = []
+        if last:
+            lines.append(f"Queued: {last.desc}")
+            lines.append("")
+        lines.append("Pending queue:")
+        if ops:
+            for i, o in enumerate(ops, 1):
+                lines.append(f"  {i}. {o.desc}")
+        else:
+            lines.append("  (none)")
+        lines.append("")
+        lines.append("Resulting layout (preview):")
+        for p in self.apply_pending_to_view(disk):
+            if p.kind == "free":
+                lines.append(f"  -  free            {human(p.size_bytes):>10}  {p.start_mib:.1f}-{p.end_mib:.1f} MiB")
+            else:
+                lines.append(f"  {p.number:>2} {p.path or '(new)':<16} {(p.fs or '-'): <8} {human(p.size_bytes):>10}  {p.label or p.partlabel or ''}".rstrip())
+        message("Queued operation" if last else "Pending operations", "\n".join(lines), width="92%")
 
     def action_delete(self, disk: Disk, target: tuple[str, Any]) -> None:
         kind, val = target
@@ -731,7 +757,7 @@ class App:
             return
         if not confirm("Delete partition", f"Queue deletion of {p.path} ({p.fs or 'unknown'}, {human(p.size_bytes)})?\nThis will be applied only after Apply all.", "Queue delete", danger=True):
             return
-        self.pending.append(Op("delete", f"Delete partition {p.path}", disk.path, {"number": p.number, "path": p.path}))
+        self.queue_op(disk, Op("delete", f"Delete partition {p.path}", disk.path, {"number": p.number, "path": p.path}))
 
     def action_format(self, disk: Disk, target: tuple[str, Any]) -> None:
         kind, val = target
@@ -778,7 +804,7 @@ class App:
         if tool and not have(tool):
             if not confirm("Missing tool", f"{tool} is not installed. Queue format anyway?", "Queue anyway"):
                 return
-        self.pending.append(Op("format", f"Format {p.path} as {fs}", disk.path, {"number": p.number, "path": p.path, "fs": fs, "label": (vals.get('label') or '').strip()}))
+        self.queue_op(disk, Op("format", f"Format {p.path} as {fs}", disk.path, {"number": p.number, "path": p.path, "fs": fs, "label": (vals.get('label') or '').strip()}))
 
     def action_resize(self, disk: Disk, target: tuple[str, Any]) -> None:
         kind, val = target
@@ -827,7 +853,7 @@ class App:
         if start < 1 or end > mib(disk.size_bytes):
             message("Resize/Move", "Requested range is outside the device.")
             return
-        self.pending.append(Op("resize", f"Resize/Move {p.path} to {start:.2f}-{end:.2f} MiB", disk.path,
+        self.queue_op(disk, Op("resize", f"Resize/Move {p.path} to {start:.2f}-{end:.2f} MiB", disk.path,
                                {"number": p.number, "path": p.path, "fs": p.fs, "old_start": p.start_mib, "old_end": p.end_mib, "start_mib": start, "end_mib": end}))
     def action_device(self, disk: Disk) -> None:
         r = ratl_run({
@@ -869,7 +895,7 @@ class App:
             self.pending = [o for o in self.pending if o.device != disk.path]
         if not confirm("New partition table", f"Queue creation of a new {pttype} partition table on {disk.path}?\nThis erases all existing partition entries when applied.", "Queue", danger=True):
             return
-        self.pending.append(Op("mklabel", f"Create new {pttype} partition table on {disk.path}", disk.path, {"pttype": pttype}))
+        self.queue_op(disk, Op("mklabel", f"Create new {pttype} partition table on {disk.path}", disk.path, {"pttype": pttype}))
 
     def action_flags(self, disk: Disk) -> None:
         parts = [p for p in self.apply_pending_to_view(disk) if p.kind == "partition"]
@@ -900,7 +926,7 @@ class App:
         p = self.find_partition(disk, num)
         if not p:
             return
-        self.pending.append(Op("flag", f"Set flag {flag}={state} on {p.path}", disk.path, {"number": num, "path": p.path, "flag": flag, "state": state}))
+        self.queue_op(disk, Op("flag", f"Set flag {flag}={state} on {p.path}", disk.path, {"number": num, "path": p.path, "flag": flag, "state": state}))
 
     def action_label(self, disk: Disk) -> None:
         parts = [p for p in self.apply_pending_to_view(disk) if p.kind == "partition"]
@@ -929,12 +955,18 @@ class App:
         p = self.find_partition(disk, num)
         if not p:
             return
-        self.pending.append(Op("label", f"Set name on {p.path} to '{label}'", disk.path, {"number": num, "path": p.path, "label": label}))
+        self.queue_op(disk, Op("label", f"Set name on {p.path} to '{label}'", disk.path, {"number": num, "path": p.path, "label": label}))
     # ---------- apply ----------
     def action_apply(self, disk: Disk) -> None:
         ops = self.ops_for_disk(disk.path)
         if not ops:
-            message("Apply operations", "No pending operations for this device.")
+            # fallback: show any pending ops (helps if device path mismatched)
+            if self.pending:
+                text = "No pending operations for this device, but there are queued operations:\n\n" + "\n".join(
+                    f"- [{o.device}] {o.desc}" for o in self.pending)
+                message("Apply operations", text)
+            else:
+                message("Apply operations", "No pending operations.")
             return
         text = "The following operations will be executed in order:\n\n" + "\n".join(f"{i+1}. {o.desc}" for i, o in enumerate(ops))
         text += "\n\nThis may destroy data. Continue?"
@@ -1201,12 +1233,20 @@ def main() -> int:
         elif btn == "undo":
             for i in range(len(app.pending) - 1, -1, -1):
                 if app.pending[i].device == disk.path:
-                    app.pending.pop(i)
+                    removed = app.pending.pop(i)
+                    app.show_pending_preview(disk)
                     break
+            else:
+                message("Undo", "No pending operations to undo for this device.")
         elif btn == "clear":
             if app.ops_for_disk(disk.path):
                 if confirm("Clear operations", "Clear all pending operations for this device?", "Clear", danger=True):
                     app.pending = [o for o in app.pending if o.device != disk.path]
+                    app.show_pending_preview(disk)
+            else:
+                message("Clear operations", "No pending operations for this device.")
+        elif btn == "queue":
+            app.show_pending_preview(disk)
         elif btn == "apply":
             app.action_apply(disk)
         elif btn == "new":
