@@ -315,10 +315,10 @@ jobs:
             ${{ github.workspace }}/cache/vdpup-00modules.sfs
             ${{ github.workspace }}/cache/vdpup-initrd.gz
             ${{ github.workspace }}/cache/01firmware.sfs
-          key: firstrib-assets-6.1.52
+          key: firstrib-assets-6.1.52-v2
 
       - name: fetch FirstRib vdpup assets from Git LFS
-        if: steps.firstrib-assets.outputs.cache-hit != 'true'
+        if: steps.firstrib-assets.outputs.cache-hit != 'true' || hashFiles('cache/01firmware.sfs') == ''
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/firstrib_backup"
@@ -327,7 +327,7 @@ jobs:
           sha256sum -c SHA256SUMS
 
       - name: seed FirstRib vdpup assets from firstrib_backup
-        if: steps.firstrib-assets.outputs.cache-hit != 'true'
+        if: steps.firstrib-assets.outputs.cache-hit != 'true' || hashFiles('cache/01firmware.sfs') == ''
         run: |
           set -euo pipefail
           mkdir -p "$GITHUB_WORKSPACE/cache"

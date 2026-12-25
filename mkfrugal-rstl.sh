@@ -638,6 +638,18 @@ if [ ! -s "$ROOTFS/etc/resolv.conf" ]; then
     printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$ROOTFS/etc/resolv.conf"
 fi
 
+# keep laptop lid close from suspending (systemd-logind / elogind)
+for _logind_dir in "$ROOTFS/etc/systemd/logind.conf.d" "$ROOTFS/etc/elogind/logind.conf.d"; do
+    mkdir -p "$_logind_dir"
+    cat > "$_logind_dir/rstl-lid.conf" <<'EOF'
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+EOF
+done
+ok "lid close will not suspend (logind/elogind drop-in)"
+
 # a self bind-mount gives arch-chroot a clean root mountpoint for pacman
 mount --bind "$ROOTFS" "$ROOTFS"
 SELF_BIND=1
@@ -1380,8 +1392,15 @@ fi
 # firmware tree shipped inside the rstl.linuz release (already fetched/prepared
 # with the kernel as usr/lib/firmware, zstd 19).
 if [ -n "$opt_firmware" ]; then
-    [ -f "$opt_firmware" ] || die "--firmware file not found: $opt_firmware"
-    cp -a "$opt_firmware" "$target/01firmware.sfs"
+    if [ ! -s "$opt_firmware" ]; then
+        warn "requested firmware '$opt_firmware' missing/empty; falling back to cache/download"
+        opt_firmware=""
+    else
+        cp -a "$opt_firmware" "$target/01firmware.sfs"
+    fi
+fi
+if [ -n "$opt_firmware" ]; then
+    :
 elif [ "$kernel_rstl" -eq 1 ]; then
     cp -a "$cache/rstl-firmware.sfs" "$target/01firmware.sfs"
 else
