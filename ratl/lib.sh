@@ -98,6 +98,16 @@ ratl_supports_images() {
     "$RATL_BIN" --schema 2>/dev/null | grep -q image
 }
 
+# Dropdown selects with a search field arrived in ratl 1.3.0.
+ratl_supports_dropdown() {
+    "$RATL_BIN" --version 2>/dev/null | awk '
+        $1 == "ratl" && split($2, v, ".") >= 2 {
+            exit !(v[1] > 1 || (v[1] == 1 && v[2] >= 3))
+        }
+        { exit 1 }
+    '
+}
+
 ensure_local_dir() {
     mkdir -p "$RSTL_LOCAL_DIR" ||
         settings_die "cannot create $RSTL_LOCAL_DIR"
@@ -152,7 +162,7 @@ ratl_run() {
         . + { theme: (.theme // $theme), symbols: (.symbols // $symbols) }
         | . + (if has("gap") then {} else {gap: 1} end)
         | . + (if has("buttons_align") then {} else {buttons_align: "right"} end)') || return 1
-    "$RATL_BIN" --yaml "$json"
+    printf '%s' "$json" | "$RATL_BIN"
 }
 
 ratl_page() {

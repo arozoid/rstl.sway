@@ -262,7 +262,27 @@ time_page() {
     settings_need_tty
     zone=$(readlink /etc/localtime 2>/dev/null | sed 's#^.*/zoneinfo/##'); [ -n "$zone" ] || zone=UTC
     format='%H:%M'; [ -r "$RSTL_LOCAL_DIR/clock-format" ] && format=$(cat "$RSTL_LOCAL_DIR/clock-format")
-    dialog=$(jq -n --arg zone "$zone" --arg format "$format" '{title:"Time & Clock",width:"66%",min_width:56,max_width:90,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Configure the system time zone and panel clock format.",style:{dim:true}},{type:"box",title:"Clock",padding:0,gap:0,children:[{type:"text",id:"zone",label:"Time zone (Area/Location)",value:$zone},{type:"text",id:"format",label:"Panel clock format (strftime)",value:$format},{type:"label",text:"Examples: %H:%M · %a %d %b %H:%M",style:{dim:true}}]}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
+    if ratl_supports_dropdown; then
+        zone_file=/usr/share/zoneinfo/zone.tab
+        if [ -r "$zone_file" ]; then
+            zone_options=$(awk '!/^#/ && NF>=3 {print $3}' "$zone_file" | LC_ALL=C sort -u | jq -R -s 'split("\n") | map(select(length > 0)) | map({label: ., value: .})')
+        else
+            zone_options=$(jq -n '["UTC","Africa/Cairo","America/New_York","Asia/Tokyo","Australia/Sydney","Europe/Berlin","Europe/London"] | map({label: ., value: .})')
+        fi
+        has_zone=$(printf '%s' "$zone_options" | jq --arg z "$zone" 'any(.[]; .value == $z)')
+        if [ "$has_zone" != true ]; then
+            zone_options=$(printf '%s' "$zone_options" | jq --arg z "$zone" '. + [{label: $z, value: $z}] | sort_by(.value)')
+        fi
+        zone_selected=$(printf '%s' "$zone_options" | jq --arg z "$zone" 'map(.value) | index($z) // 0')
+        zone_control=$(jq -n --argjson selected "$zone_selected" --argjson options "$zone_options" '{
+            type: "select", id: "zone", label: "Time zone (Area/Location)",
+            dropdown: true, search: "contains", max_items: 8,
+            selected: $selected, options: $options
+        }')
+    else
+        zone_control=$(jq -n --arg zone "$zone" '{type: "text", id: "zone", label: "Time zone (Area/Location)", value: $zone}')
+    fi
+    dialog=$(jq -n --argjson zone_control "$zone_control" --arg format "$format" '{title:"Time & Clock",width:"66%",min_width:56,max_width:90,padding:0,gap:0,buttons_align:"right",children:[{type:"label",text:"Configure the system time zone and panel clock format.",style:{dim:true}},{type:"box",title:"Clock",padding:0,gap:0,children:[$zone_control,{type:"text",id:"format",label:"Panel clock format (strftime)",value:$format},{type:"label",text:"Examples: %H:%M · %a %d %b %H:%M",style:{dim:true}}]}],buttons:[{label:"Cancel",action:"cancel"},{label:"Apply",action:"submit",kind:"primary"}]}')
     result=$(ratl_page "$dialog") || return 0
     zone=$(printf '%s' "$result" | jq -r '.values.zone // empty'); format=$(printf '%s' "$result" | jq -r '.values.format // empty')
     case "$zone" in ''|*[!A-Za-z0-9_+/-]*|../*|*/../*) ratl_message "Time" "Enter a valid time zone such as Europe/London."; return 1 ;; esac
