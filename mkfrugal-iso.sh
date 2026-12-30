@@ -118,6 +118,11 @@ check_compression() {
 }
 check_compression "$dir/00modules.sfs"
 check_compression "$dir/01firmware.sfs"
+# optional NN layers (02rstl-fw.sfs, ...)
+for layer in "$dir"/[0-9][0-9]*.sfs; do
+    [ -e "$layer" ] || continue
+    check_compression "$layer"
+done
 
 # ---------------------------------------------------------------------------
 # ISO tree: either build the frugal in place (--source-root) or stage a copy

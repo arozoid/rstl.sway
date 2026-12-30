@@ -1,0 +1,198 @@
+#!/bin/sh
+# rstl-bt - configure bluetooth through bluez bluetoothctl.
+set -u
+DOTFILES_DIR="${RSTL_SWAY_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/rstl.sway}"
+. "$DOTFILES_DIR/ratl/lib.sh"
+settings_need_tty
+settings_have bluetoothctl || settings_die "bluetoothctl is missing (install the bluez utilities)"
+
+BT_THEME='{"foreground":"#dce6f2","background":"#10151d","label":"#dce6f2","muted":"#8a9db7","border":"#659bd5","title":"#9cc8ff","accent":"#76b7ff","focus_foreground":"#10151d","focus_background":"#76b7ff","input_foreground":"#e5efff","input_background":"#202c3b","danger":"#e18a91","error":"#e18a91"}'
+
+bt_powered() {
+    bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'
+}
+
+bt_message() {
+    title="$1"; text="$2"
+    dialog=$(jq -n --arg title "$title" --arg text "$text" --argjson theme "$BT_THEME" '{
+        title:$title,width:"58%",min_width:48,max_width:72,padding:1,theme:$theme,
+        children:[{type:"label",text:$text}],
+        buttons:[{label:"ok",action:"submit",kind:"primary"}]
+    }')
+    ratl_run "$dialog" >/dev/null || true
+}
+
+bt_devices() {
+    bluetoothctl devices 2>/dev/null \
+        | awk 'NF >= 3 && $1 == "Device" {address=$2; $1=""; $2=""; sub(/^  */, ""); print address "\t" $0}' \
+        | while IFS="$(printf '\t')" read -r address name; do
+            [ -n "$address" ] || continue
+            info=$(bluetoothctl info "$address" 2>/dev/null || true)
+            state=""
+            printf '%s\n' "$info" | grep -q 'Paired: yes' && state="${state}paired "
+            printf '%s\n' "$info" | grep -q 'Connected: yes' && state="${state}connected "
+            printf '%s\n' "$info" | grep -q 'Trusted: yes' && state="${state}trusted "
+            label=$(printf '%s %s(%s)' "$name" "$state" "$address")
+            jq -cn --arg label "$label" --arg value "$address" '{label:$label,value:$value}'
+        done | jq -s '.'
+}
+
+bt_device_menu() {
+    address="$1"
+    info=$(bluetoothctl info "$address" 2>/dev/null || true)
+    name=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*Name: //p' | head -n1)
+    [ -n "$name" ] || name="$address"
+    connected=false; paired=false; trusted=false
+    printf '%s\n' "$info" | grep -q 'Connected: yes' && connected=true
+    printf '%s\n' "$info" | grep -q 'Paired: yes' && paired=true
+    printf '%s\n' "$info" | grep -q 'Trusted: yes' && trusted=true
+
+    actions='[]'
+    if [ "$connected" = true ]; then
+        actions=$(printf '%s' "$actions" | jq '. + [{label:"disconnect",value:"disconnect"}]')
+    else
+        actions=$(printf '%s' "$actions" | jq '. + [{label:"connect",value:"connect"}]')
+    fi
+    if [ "$paired" = true ]; then
+        actions=$(printf '%s' "$actions" | jq '. + [{label:"forget device",value:"remove"}]')
+    else
+        actions=$(printf '%s' "$actions" | jq '. + [{label:"pair",value:"pair"}]')
+    fi
+    if [ "$trusted" = true ]; then
+        actions=$(printf '%s' "$actions" | jq '. + [{label:"remove trust",value:"untrust"}]')
+    else
+        actions=$(printf '%s' "$actions" | jq '. + [{label:"trust",value:"trust"}]')
+    fi
+    actions=$(printf '%s' "$actions" | jq '. + [{label:"send a file",value:"send_file"}]')
+
+    dialog=$(jq -n --arg name "$name" --arg address "$address" --argjson actions "$actions" --argjson theme "$BT_THEME" '{
+        title:$name,width:"64%",min_width:52,max_width:78,padding:1,theme:$theme,
+        children:[
+            {type:"label",text:$address,style:{dim:true}},
+            {type:"box",title:"device actions",border:"rounded",padding:1,children:[{
+                type:"radio",id:"action",activation:"enter",exit_on_enter:true,
+                start_unselected:false,options:$actions,selected:0
+            }]}
+        ],
+        buttons:[{label:"back",action:"cancel"}]
+    }')
+    ratl_run "$dialog"
+}
+
+bt_send_file() {
+    address="$1"; source="$2"
+    source=$(expand_home "$source")
+    [ -f "$source" ] && [ -r "$source" ] || { bt_message "bluetooth" "choose a readable file."; return 1; }
+    settings_have gdbus || { bt_message "bluetooth" "gdbus is unavailable; install glib2."; return 1; }
+
+    session_reply=$(gdbus call --session --dest org.bluez.obex --object-path /org/bluez/obex \
+        --method org.bluez.obex.Client1.CreateSession "$address" "{'Target': <'opp'>}" 2>&1) || {
+        bt_message "file transfer" "could not open an object-push session. install the bluez obex service and try again."
+        return 1
+    }
+    session=$(printf '%s\n' "$session_reply" | sed -n "s/^('\([^']*\)'.*/\1/p")
+    [ -n "$session" ] || { bt_message "file transfer" "bluez did not return a transfer session."; return 1; }
+
+    transfer_reply=$(gdbus call --session --dest org.bluez.obex --object-path "$session" \
+        --method org.bluez.obex.ObjectPush1.SendFile "$source" 2>&1) || {
+        gdbus call --session --dest org.bluez.obex --object-path /org/bluez/obex \
+            --method org.bluez.obex.Client1.RemoveSession "$session" >/dev/null 2>&1 || true
+        bt_message "file transfer" "bluez could not send that file to the device."
+        return 1
+    }
+    transfer=$(printf '%s\n' "$transfer_reply" | sed -n "s/^('\([^']*\)'.*/\1/p")
+    [ -n "$transfer" ] || { bt_message "file transfer" "bluez did not return a transfer status."; return 1; }
+
+    status=queued
+    while [ "$status" = queued ] || [ "$status" = active ] || [ "$status" = suspended ]; do
+        status_reply=$(gdbus call --session --dest org.bluez.obex --object-path "$transfer" \
+            --method org.freedesktop.DBus.Properties.Get org.bluez.obex.Transfer1 Status 2>/dev/null || true)
+        status=$(printf '%s\n' "$status_reply" | sed -n "s/.*<'\([^']*\)'>.*/\1/p")
+        [ -n "$status" ] || status=error
+        case "$status" in queued|active|suspended) sleep 1 ;; esac
+    done
+    gdbus call --session --dest org.bluez.obex --object-path /org/bluez/obex \
+        --method org.bluez.obex.Client1.RemoveSession "$session" >/dev/null 2>&1 || true
+    if [ "$status" = complete ]; then
+        bt_message "file transfer" "file sent to $address."
+        return 0
+    fi
+    bt_message "file transfer" "file transfer ended with status: $status."
+    return 1
+}
+
+bt_file_prompt() {
+    address="$1"
+    dialog=$(jq -n --argjson theme "$BT_THEME" '{
+        title:"send a file",width:"64%",min_width:54,max_width:78,padding:1,theme:$theme,
+        children:[
+            {type:"label",text:"enter a local file path to send over bluetooth."},
+            {type:"text",id:"file",label:"file path",placeholder:"~/Documents/photo.jpg"}
+        ],
+        buttons:[{label:"back",action:"cancel"},{label:"send file",action:"submit",kind:"primary"}]
+    }')
+    result=$(ratl_run "$dialog") || return 0
+    source=$(printf '%s' "$result" | jq -r '.values.file // empty')
+    [ -n "$source" ] || return 0
+    bt_send_file "$address" "$source"
+}
+
+while :; do
+    powered=false
+    bt_powered && powered=true
+    devices=$(bt_devices)
+    if [ "$devices" = '[]' ]; then
+        device_content='[{"type":"label","text":"no known devices. choose scan to discover nearby devices.","style":{"dim":true}}]'
+    else
+        device_content=$(printf '%s' "$devices" | jq '[{type:"radio",id:"device",activation:"enter",exit_on_enter:true,start_unselected:false,options:.,selected:0}]')
+    fi
+
+    dialog=$(jq -n --argjson powered "$powered" --argjson devices "$device_content" --argjson theme "$BT_THEME" '{
+        title:"bluetooth · bluez",width:"70%",min_width:58,max_width:86,padding:1,theme:$theme,
+        children:[
+            {type:"label",text:"adapter",style:{bold:true}},
+            {type:"radio",id:"adapter",activation:"enter",exit_on_enter:true,start_unselected:false,options:[
+                {label:(if $powered then "turn bluetooth off" else "turn bluetooth on" end),value:(if $powered then "off" else "on" end)}
+            ],selected:0},
+            {type:"box",title:"devices",border:"rounded",padding:1,children:$devices}
+        ],
+        buttons:[
+            {id:"scan",label:"scan for devices",action:"submit"},
+            {id:"discoverable",label:"make discoverable",action:"submit"},
+            {label:"close",action:"cancel"}
+        ]
+    }')
+    result=$(ratl_run "$dialog") || exit 0
+    button=$(printf '%s' "$result" | jq -r '.button // empty')
+
+    case "$button" in
+        scan)
+            bluetoothctl scan on >/dev/null 2>&1 || { bt_message "bluetooth" "could not start discovery."; continue; }
+            sleep 5
+            bluetoothctl scan off >/dev/null 2>&1 || true
+            ;;
+        discoverable)
+            bluetoothctl discoverable-timeout 120 >/dev/null 2>&1 && bluetoothctl discoverable on >/dev/null 2>&1 || bt_message "bluetooth" "could not enable temporary discoverability."
+            ;;
+        __radio:adapter)
+            power=$(printf '%s' "$result" | jq -r '.values.adapter // empty')
+            bluetoothctl power "$power" >/dev/null 2>&1 || bt_message "bluetooth" "could not turn the adapter $power. check that bluetooth.service is running."
+            ;;
+        __radio:device)
+            address=$(printf '%s' "$result" | jq -r '.values.device // empty')
+            [ -n "$address" ] || continue
+            selected=$(bt_device_menu "$address") || continue
+            action=$(printf '%s' "$selected" | jq -r '.values.action // empty')
+            [ -n "$action" ] || continue
+            if [ "$action" = send_file ]; then
+                bt_file_prompt "$address"
+                continue
+            fi
+            if [ "$action" = pair ]; then
+                bluetoothctl agent KeyboardDisplay >/dev/null 2>&1 || true
+                bluetoothctl default-agent >/dev/null 2>&1 || true
+            fi
+            bluetoothctl "$action" "$address" >/dev/null 2>&1 || { bt_message "bluetooth" "bluez could not $action $address."; continue; }
+            ;;
+    esac
+done

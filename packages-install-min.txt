@@ -12,9 +12,8 @@
 #                      (micro + rovr)
 #   #@firefox          selected by RSTL_FIREFOX=1 or --firefox
 #
-# Renamed packages are NOT listed here: they are resolved by
-# install_or_fallback in bin/minstall (fd-find/fd, the cursor themes, ...),
-# because the name that resolves depends on the distribution.
+# Distribution-specific package names are mapped by the installer helpers;
+# optional packages that are unavailable on a distro are skipped individually.
 #
 # The minimal edition carries no editor: nvim/micro belong to the full edition.
 
@@ -72,7 +71,6 @@ rstlpk
 dssd
 xdg-desktop-portal-termfilechooser
 yambar
-bluetui
 clipse
 wiremix
 rstl-pick
@@ -81,7 +79,9 @@ util-linux
 less
 
 #@optional
+bluez-obex
 ratl
+rparted
 power-profiles-daemon
 
 #@program:vim

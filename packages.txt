@@ -11,7 +11,7 @@ cronie
 libnotify sound-theme-freedesktop
 
 # base networkmanager / bluetooth / audio
-networkmanager bluez bluez-utils
+networkmanager bluez bluez-utils bluez-obex
 pipewire wireplumber pipewire-pulse pipewire-alsa alsa-utils
 foot fish bat eza zoxide jq lf
 neovim git curl wget unzip ripgrep rsync
@@ -50,12 +50,12 @@ dssd
 
 xdg-desktop-portal-termfilechooser
 yambar
-bluetui
 latuicon
 clipse
 wiremix
 eva
 ratl
+rparted
 rstl-pick
 fzf-tab
 zsh-auto-notify

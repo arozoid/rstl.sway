@@ -11,7 +11,7 @@ ultra lean & minimalistic sway desktop for void, fedora, arch, and artix linux, 
 - **notifications:** mako
 - **file managers:** spf / rovr
 - **audio:** pipewire / wiremix
-- **bluetooth:** bluetui
+- **bluetooth:** rstl-bt
 - **networking:** networkmanager / nmtui
 - **clipboard:** clipse
 - **calculator:** eva
@@ -156,7 +156,7 @@ additional programs and packages include:
 - **editors:** neovim, micro
 - **file management:** superfile, rovr, lf
 - **audio:** pipewire, wiremix
-- **bluetooth:** bluez, bluetui
+- **bluetooth:** bluez, rstl-bt
 - **networking:** networkmanager
 - **clipboard:** wl-clipboard, clipse
 - **fonts:** jetbrains mono nerd, noto emoji

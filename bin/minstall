@@ -491,6 +491,7 @@ dnf_map_pkg() {
     case "$1" in
         networkmanager)    echo NetworkManager ;;
         bluez-utils)       echo bluez ;;
+    bluez-obex)        echo bluez-obexd ;;
         pipewire-pulse)    echo pipewire-pulseaudio ;;
         greetd-tuigreet)   echo tuigreet ;;
         xorg-xwayland)     echo xorg-x11-server-Xwayland ;;
@@ -507,6 +508,13 @@ dnf_map_pkg() {
 # dnf4 spells "assume yes" --noconfirm, but dnf5 (Fedora 41+) dropped that flag
 # and keeps only the global -y/--assumeyes. -y works on both, so use it.
 DNF_YES="-y"
+
+install_fedora_nmtui() {
+    run_sudo dnf install "$DNF_YES" --allowerasing NetworkManager-tui || {
+        echo "  failed to install NetworkManager-tui (required by rstl-wifi)" >&2
+        return 1
+    }
+}
 
 # Cache of the names the enabled repositories offer, filled by step_2. Every
 # dnf invocation reloads the repo metadata (about a second on a normal Fedora
@@ -751,6 +759,7 @@ step_2() {
         ;;
     fedora)
         add_fedora_repo
+        install_fedora_nmtui || return 1
         PKG_MGR=dnf
         ;;
     arch|artix)
@@ -1008,6 +1017,24 @@ PAM
     fi
 }
 
+
+configure_lid() {
+    # Keep the system awake when the laptop lid is closed.
+    local dir conf
+    for dir in /etc/systemd/logind.conf.d /etc/elogind/logind.conf.d; do
+        if [ -d "$(dirname "$dir")" ]; then
+            conf="$dir/rstl-lid.conf"
+            run_sudo mkdir -p "$dir"
+            run_sudo tee "$conf" >/dev/null <<'EOF'
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+EOF
+            echo "lid close will not suspend (${conf})"
+        fi
+    done
+}
 step_4() {
     header "greetd + tuigreet"
     [ -e /etc/greetd/config.toml ] || { echo "/etc/greetd/config.toml missing"; return 1; }
@@ -1041,6 +1068,8 @@ EOF'
     else
         run_sudo systemctl mask getty@tty1.service >/dev/null 2>&1 || true
     fi
+    configure_lid
+
     echo "greetd configured (${INIT_NAME})"
 }
 

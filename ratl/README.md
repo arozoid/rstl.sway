@@ -32,6 +32,9 @@ bin/rstl-tune display         # open a setting page directly
 | `rstl-input` | keyboard layout/repeat, pointer/touchpad settings |
 | `rstl-keys` | top-level Sway keybindings (saved to `local/keys.conf`, validated + reloaded) |
 | `rstl-power` | idle timers, lid action, power profile |
+| `pages/peripherals` | independent Wi-Fi and Bluetooth radio toggles |
+| `bin/rstl-bt` | BlueZ Bluetooth settings with a blue theme, file sending, and temporary discoverability |
+| `bin/rstl-wifi` | opens NetworkManager's `nmtui` |
 | `rstl-changes` | merge FRUGAL RAM overlay into persistent profile |
 | `pages/<category>` | standalone category launchers (brightness, appearance, apps, etc.) |
 
@@ -43,4 +46,4 @@ bin/rstl-tune display         # open a setting page directly
 - common dialogs (`ratl_select`, `ratl_message`, `ratl_confirm`)
 - system helpers (sway/jq/rsync checks, atomic writes, validation)
 
-All dialogs go through `ratl_run`, which passes YAML via `ratl --yaml`.
+All dialogs go through `ratl_run`, which pipes JSON to ratl v1 on stdin.

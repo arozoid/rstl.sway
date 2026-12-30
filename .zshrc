@@ -599,3 +599,9 @@ fi
 
 # opencode
 export PATH=/home/rustle/.opencode/bin:$PATH
+
+# antigravity 
+export PATH="/home/rustle/.local/bin:$PATH"
+
+# blood
+export PATH="/home/rustle/.blood/bin:$PATH"

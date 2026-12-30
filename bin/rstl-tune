@@ -28,13 +28,15 @@ run_category() {
         brightness|peripherals|appearance|autostart|apps|services|time|notifications|lock)
             "$DOTFILES_DIR/ratl/pages/$1" ;;
         updates) "$DOTFILES_DIR/bin/update.sh" ;;
+        wifi) "$DOTFILES_DIR/bin/rstl-wifi" ;;
+        bluetooth) "$DOTFILES_DIR/bin/rstl-bt" ;;
     esac
 }
 
 case "${1:-}" in
     --help|-h) usage; exit 0 ;;
     update) shift; exec "$DOTFILES_DIR/bin/update.sh" "$@" ;;
-    display|brightness|input|peripherals|power|wallpaper|appearance|keys|autostart|apps|services|time|updates|notifications|lock|changes)
+    display|brightness|input|peripherals|power|wallpaper|appearance|keys|autostart|apps|services|time|updates|notifications|lock|changes|wifi|bluetooth)
         settings_need_tty "$@"; run_category "$1"; exit $? ;;
     "") ;;
     *) printf 'rstl-tune: unknown category: %s\n' "$1" >&2; usage >&2; exit 2 ;;
@@ -45,7 +47,7 @@ while :; do
     dialog=$(jq -n '{
         title: "settings",
         width: "78%",
-        min_width: 64,
+        min_width: 76,
         max_width: 96,
         padding: 1,
         gap: 0,
@@ -62,22 +64,24 @@ while :; do
             exit_on_enter:true,
             start_unselected:false,
             options:[
-              {label:"display / monitor         outputs, resolution, scale, rotation", value:"display"},
-              {label:"display / wallpaper       image or solid color per output", value:"wallpaper"},
-              {label:"display / brightness      backlight level", value:"brightness"},
-              {label:"appearance / cursor       cursor theme and size", value:"appearance"},
-              {label:"appearance / notifications notification timeout", value:"notifications"},
-              {label:"appearance / lock screen  background and clock", value:"lock"},
-              {label:"input / devices           keyboard, pointer, touchpad", value:"input"},
-              {label:"input / shortcuts         sway keybindings", value:"keys"},
-              {label:"power / management        idle timers, lid action, profile", value:"power"},
-              {label:"power / peripherals       bluetooth and wi-fi radios", value:"peripherals"},
-              {label:"system / default apps     terminal and launcher commands", value:"apps"},
-              {label:"system / autostart        commands run at login", value:"autostart"},
-              {label:"system / services         manage system services", value:"services"},
-              {label:"system / time & clock     timezone and panel format", value:"time"},
-              {label:"system / updates          dotfiles and packages", value:"updates"},
-              {label:"system / save ram changes merge FRUGAL overlay to disk", value:"changes"}
+              {label:"   display > monitor           outputs, resolution, scale, rotation", value:"display"},
+              {label:"   display > wallpaper         image or solid color per output", value:"wallpaper"},
+              {label:"   display > brightness        backlight level", value:"brightness"},
+              {label:"appearance > cursor            cursor theme and size", value:"appearance"},
+              {label:"appearance > notifications     notification timeout", value:"notifications"},
+              {label:"appearance > lock screen       background and clock", value:"lock"},
+              {label:"     input > devices           keyboard, pointer, touchpad", value:"input"},
+              {label:"     input > shortcuts         sway keybindings", value:"keys"},
+              {label:"     power > management        idle timers, lid action, profile", value:"power"},
+              {label:"     power > peripherals       radio toggles and network tools", value:"peripherals"},
+              {label:"   network > bluetooth         BlueZ device settings", value:"bluetooth"},
+              {label:"   network > wi-fi             open nmtui connection manager", value:"wifi"},
+              {label:"    system > default apps      terminal and launcher commands", value:"apps"},
+              {label:"    system > autostart         commands run at login", value:"autostart"},
+              {label:"    system > services          manage system services", value:"services"},
+              {label:"    system > time & clock      timezone and panel format", value:"time"},
+              {label:"    system > updates           dotfiles and packages", value:"updates"},
+              {label:"    system > save ram changes  merge FRUGAL overlay to disk", value:"changes"}
             ],
             selected:0
           },

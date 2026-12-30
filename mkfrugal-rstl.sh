@@ -11,6 +11,8 @@
 #     00modules.sfs         zstd level 19 squashfs of the full module tree
 #                           (with --kernel vdpup: the stock FirstRib modules sfs)
 #     01firmware.sfs        huge-kernel firmware (FirstRib, zstd level 19)
+#     02rstl-fw.sfs         rstl-only firmware overlay (files missing from
+#                           the FirstRib 01firmware.sfs); --kernel rstl only
 #     07rootfs/             the CachyOS root filesystem (squashed by the ISO maker)
 #     grub_config.txt       GRUB menu entry snippet (disk boot, UUID placeholder)
 #     readme_kernel_version.txt
@@ -374,6 +376,8 @@ fi
 #                         as /usr/lib/modules so mkFRkernel can build the
 #                         initrd from it in the normal section 8 flow)
 #   rstl-firmware.sfs     the release's firmware tree, usrmerge + zstd 19
+#   rstl-fwdiff.sfs       only the rstl firmware files missing from the
+#                         FirstRib 01firmware.sfs, usrmerge + zstd 19
 #   rstl-initrd.gz        mkFRkernel initrd built from rstl-modules (shared by
 #                         every flavor/config of the prepared release)
 # --rstl-source DIR reuses a pre-extracted tree (boot/ + lib/ + config) and
@@ -447,6 +451,7 @@ fetch_rstl_assets() {
         rstl_assets_stamp="$cache/.rstl-assets.src"
         if [ -s "$cache/rstl-vmlinuz" ] && [ -s "$cache/rstl-00modules.sfs" ] \
             && [ -s "$cache/rstl-firmware.sfs" ] \
+            && [ -s "$cache/rstl-fwdiff.sfs" ] \
             && [ -d "$cache/rstl-modules/usr/lib/modules" ] \
             && [ "$(cat "$rstl_assets_stamp" 2>/dev/null)" = "$rstl_tok" ]; then
             ok "rstl assets already prepared ($rstl_asset)"
@@ -506,6 +511,50 @@ fetch_rstl_assets() {
     rm -f "$cache/rstl-firmware.sfs"
     mksquashfs "$rstl_fww" "$cache/rstl-firmware.sfs" \
         -noappend -comp zstd -Xcompression-level 19 -no-progress >/dev/null
+
+    # Build a small rstl-only firmware overlay (02rstl-fw.sfs): the FirstRib
+    # 01firmware.sfs is shared with cachyos/vdpup, so shipping the full 254M
+    # rstl firmware tree as 01firmware.sfs duplicated ~144M of blobs. Keep only
+    # files that differ from or are absent in the FirstRib firmware layer, and
+    # replace 01firmware.sfs with the stock layer at assembly time. If the
+    # FirstRib layer is unavailable, fall back to the full rstl-firmware.sfs.
+    rm -f "$cache/rstl-fwdiff.sfs"
+    base_fw="$cache/01firmware.sfs"
+    if [ ! -s "$base_fw" ] && command -v curl >/dev/null 2>&1; then
+        curl -fsSL --connect-timeout 30 --max-time 1800 --retry 3 --retry-delay 5 \
+            "$firstrib_mirror/01firmware.sfs" -o "$base_fw.part" 2>/dev/null \
+            && mv "$base_fw.part" "$base_fw" || rm -f "$base_fw.part"
+    fi
+    if [ -s "$base_fw" ] && command -v unsquashfs >/dev/null 2>&1; then
+        base_extract="$cache/.rstl-fwbase"
+        rm -rf "$base_extract"
+        mkdir -p "$base_extract"
+        if unsquashfs -f -d "$base_extract" "$base_fw" >/dev/null 2>&1; then
+            # Normalize both trees to usr/lib/firmware for byte-for-byte diff.
+            base_dir="$base_extract/usr/lib/firmware"
+            [ -d "$base_dir" ] || base_dir="$base_extract/lib/firmware"
+            [ -d "$base_dir" ] || base_dir="$base_extract/firmware"
+            if [ -d "$base_dir" ]; then
+                diffw="$cache/.rstl-fwdiff"
+                rm -rf "$diffw"
+                mkdir -p "$diffw/usr/lib/firmware"
+                ( cd "$rstl_fww/usr/lib/firmware" && find . -type f -print0 ) \
+                    | while IFS= read -r -d '' rel; do
+                        rel="${rel#./}"
+                        target="$base_dir/$rel"
+                        if [ ! -f "$target" ] || ! cmp -s "$rel" "$target"; then
+                            mkdir -p "$diffw/usr/lib/firmware/$(dirname "$rel")"
+                            cp -a "$rel" "$diffw/usr/lib/firmware/$rel"
+                        fi
+                    done
+                mksquashfs "$diffw" "$cache/rstl-fwdiff.sfs" \
+                    -noappend -comp zstd -Xcompression-level 19 -no-progress >/dev/null
+                ok "rstl firmware overlay -> $(du -h "$cache/rstl-fwdiff.sfs" | cut -f1)"
+                rm -rf "$diffw"
+            fi
+        fi
+        rm -rf "$base_extract"
+    fi
     rm -rf "$rstl_fww"
 
     if [ -z "$opt_rstl_source" ]; then
@@ -516,7 +565,8 @@ fetch_rstl_assets() {
     [ -n "$opt_rstl_source" ] || rm -rf "$rstl_work"
     ok "rstl assets ready: vmlinuz $(du -h "$cache/rstl-vmlinuz" | cut -f1), \
 00modules.sfs $(du -h "$cache/rstl-00modules.sfs" | cut -f1), \
-firmware $(du -h "$cache/rstl-firmware.sfs" | cut -f1), kernel $rstl_modver"
+firmware $(du -h "$cache/rstl-firmware.sfs" | cut -f1), \
+overlay $(du -h "$cache/rstl-fwdiff.sfs" | cut -f1), kernel $rstl_modver"
     if [ -z "$opt_rstl_source" ]; then
         build_rstl_initrd
     fi
@@ -524,7 +574,7 @@ firmware $(du -h "$cache/rstl-firmware.sfs" | cut -f1), kernel $rstl_modver"
 
 if [ "$fetch_rstl_mode" -eq 1 ]; then
     fetch_rstl_assets
-    for f in rstl-vmlinuz rstl-00modules.sfs rstl-firmware.sfs rstl-initrd.gz; do
+    for f in rstl-vmlinuz rstl-00modules.sfs rstl-firmware.sfs rstl-fwdiff.sfs rstl-initrd.gz; do
         [ -e "$cache/$f" ] && printf '  %s (%s)\n' "$f" "$(du -h "$cache/$f" | cut -f1)"
     done
     printf '  rstl-modules/ (plain tree, %s)\n' "$(du -sh "$cache/rstl-modules" | cut -f1)"
@@ -702,8 +752,40 @@ bootstrap_cachyos() {
     arch-chroot "$ROOTFS" pacman-key --populate cachyos 2>/dev/null || true
     ok "CachyOS keyring + mirrorlists installed"
 }
+
+# ALHP signs its repos with BC3993A9EBDD40E5C242D72F0FE58E8D1B980E51, which is
+# not in archlinux-keyring or cachyos-keyring. Without importing + locally
+# signing it, pacman refuses core-x86-64-v2 / v3 databases
+# ("key ... is unknown"), every optimized-repo download 404s, and the installer
+# silently produces a rootfs with no desktop. Import it from a keyserver with
+# retries and fail the build if it cannot be trusted.
+bootstrap_alhp_key() {
+    alhp_key="BC3993A9EBDD40E5C242D72F0FE58E8D1B980E51"
+    if arch-chroot "$ROOTFS" pacman-key --list-keys "$alhp_key" 2>/dev/null \
+        | grep -qi "alhp"; then
+        return 0
+    fi
+    info "importing + locally signing ALHP key $alhp_key"
+    mkdir -p "$ROOTFS/root/.gnupg"
+    printf 'keyserver timeout 30\n' > "$ROOTFS/root/.gnupg/dirmngr.conf"
+    attempt=0
+    until arch-chroot "$ROOTFS" pacman-key --recv-keys "$alhp_key" \
+        --keyserver keyserver.ubuntu.com >/dev/null 2>&1; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 4 ]; then
+            die "could not import ALHP signing key $alhp_key from keyserver"
+        fi
+        warn "ALHP key import failed (attempt ${attempt}); retrying"
+        sleep 5
+    done
+    arch-chroot "$ROOTFS" pacman-key --lsign-key "$alhp_key" >/dev/null 2>&1 \
+        || die "could not locally sign ALHP key $alhp_key"
+    ok "ALHP signing key trusted"
+}
+
 if [ -z "$reuse_rootfs" ]; then
     bootstrap_cachyos
+    bootstrap_alhp_key
 
     install -Dm644 "$REPO/alhp-mirrorlist" "$ROOTFS/etc/pacman.d/alhp-mirrorlist"
 
@@ -1161,6 +1243,39 @@ if [ -e "$ROOTFS/etc/.rstl-sway-rootfs" ] && command -v strip >/dev/null 2>&1; t
     ok "strip done"
 fi
 
+# ---- prune build-only packages from the final rootfs ----
+# The base bootstrap (Artix base + base-devel + linux-cachyos-headers) brings
+# in a compiler toolchain, headers, static archives, debug info and build
+# tooling that no desktop program needs at runtime. Removing them here (after
+# all installs and before 07rootfs is squashed) keeps every ISO smaller while
+# leaving the shared base rootfs and the live installers untouched.
+if [ -e "$ROOTFS/etc/.rstl-sway-rootfs" ]; then
+    header "Pruning build-only packages from rootfs"
+    prune_pkgs="autoconf automake base-devel bison debugedit elfutils fakeroot flex gc gcc gdb gdb-common guile libtool make pkgconf"
+    prune_present=""
+    for pkg in $prune_pkgs; do
+        arch-chroot "$ROOTFS" pacman -Qq "$pkg" >/dev/null 2>&1 && prune_present="$prune_present $pkg"
+    done
+    if [ -n "$prune_present" ]; then
+        # shellcheck disable=SC2086
+        arch-chroot "$ROOTFS" pacman -Rns --noconfirm $prune_present >/dev/null 2>&1 || true
+        ok "removed build packages:$prune_present"
+    fi
+    # kernel headers are only needed to build out-of-tree modules
+    for hdrs in linux-cachyos-headers linux-headers; do
+        if arch-chroot "$ROOTFS" pacman -Qq "$hdrs" >/dev/null 2>&1; then
+            arch-chroot "$ROOTFS" pacman -Rns --noconfirm "$hdrs" >/dev/null 2>&1 || true
+            ok "removed $hdrs"
+        fi
+    done
+    # odd leftover headers/archives that pacman -Rns may not have cleaned
+    rm -rf "$ROOTFS/usr/include" "$ROOTFS/usr/lib/pkgconfig" \
+        "$ROOTFS/usr/lib/ldscripts" "$ROOTFS/usr/share/pkgconfig" \
+        "$ROOTFS/usr/share/gir-1.0" "$ROOTFS/usr/share/gtk-doc" \
+        "$ROOTFS/usr/share/vala" 2>/dev/null || true
+    find "$ROOTFS/usr/lib" -type f -name "*.a" -delete 2>/dev/null || true
+fi
+
 # ---------------------------------------------------------------------------
 # 7. rstl-inst TUI (batch 4): boot tty1 straight into the installer TUI
 # ---------------------------------------------------------------------------
@@ -1209,6 +1324,22 @@ ExecStart=
 ExecStart=-/usr/bin/agetty --autologin root --noclear %I $TERM
 EOF
     ok "tty1 autologin root -> rstl-inst"
+fi
+
+# Guard against a rootfs that "succeeded" while required packages failed to
+# install (bad repo key, 404s, optional-package retries swallowed by the
+# installer). A desktop-less rootfs would otherwise become every ISO in this
+# microarchitecture tier.
+if [ -z "$reuse_rootfs" ]; then
+    required_pkgs="sway foot rofi mako yambar greetd pipewire mesa linux-cachyos"
+    missing_pkgs=""
+    for pkg in $required_pkgs; do
+        arch-chroot "$ROOTFS" pacman -Q "$pkg" >/dev/null 2>&1 || missing_pkgs="$missing_pkgs $pkg"
+    done
+    if [ -n "$missing_pkgs" ]; then
+        die "base rootfs is missing required packages:$missing_pkgs (refusing to stage a broken rootfs)"
+    fi
+    ok "required desktop packages verified"
 fi
 
 # --stage-base: the rootfs is now the reusable base (linux-cachyos kernel with
@@ -1399,36 +1530,42 @@ if [ -n "$opt_firmware" ]; then
         cp -a "$opt_firmware" "$target/01firmware.sfs"
     fi
 fi
-if [ -n "$opt_firmware" ]; then
-    :
-elif [ "$kernel_rstl" -eq 1 ]; then
+mkdir -p "$cache"
+if [ -z "$opt_firmware" ] && [ ! -s "$cache/01firmware.sfs" ]; then
+    info "fetching huge-kernel firmware (cached at $cache)"
+    fw_url="$firstrib_mirror/01firmware.sfs"
+    fetch_fw() {
+        [ -s "$cache/01firmware.sfs" ] && return 0
+        if command -v curl >/dev/null 2>&1; then
+            net_retry "huge-kernel firmware download" 4 \
+                curl -fL --connect-timeout 30 --max-time 1800 --retry 3 --retry-delay 5 "$fw_url" -o "$cache/01firmware.sfs.part" || return 1
+        elif command -v wget >/dev/null 2>&1; then
+            net_retry "huge-kernel firmware download" 4 \
+                wget --timeout=30 --tries=3 -O "$cache/01firmware.sfs.part" "$fw_url" || return 1
+        else
+            die "need curl or wget to fetch 01firmware.sfs"
+        fi
+        mv "$cache/01firmware.sfs.part" "$cache/01firmware.sfs"
+    }
+    if command -v flock >/dev/null 2>&1; then
+        ( flock -x 9; fetch_fw ) 9>"$cache/.firmware.lock"
+    else
+        fetch_fw
+    fi
+    [ -s "$cache/01firmware.sfs" ] || die "firmware download failed"
+fi
+rm -f "$target/02rstl-fw.sfs"
+if [ "$kernel_rstl" -eq 1 ] && [ -z "$opt_firmware" ] \
+    && [ -s "$cache/01firmware.sfs" ] && [ -s "$cache/rstl-fwdiff.sfs" ]; then
+    # Shared FirstRib firmware + small rstl-only overlay (NN=02 layer).
+    cp -a "$cache/01firmware.sfs" "$target/01firmware.sfs"
+    cp -a "$cache/rstl-fwdiff.sfs" "$target/02rstl-fw.sfs"
+    ok "02rstl-fw.sfs -> $(du -h "$target/02rstl-fw.sfs" | cut -f1)"
+elif [ "$kernel_rstl" -eq 1 ] && [ -z "$opt_firmware" ]; then
+    # No FirstRib base available: fall back to full rstl firmware tree.
     cp -a "$cache/rstl-firmware.sfs" "$target/01firmware.sfs"
 else
-    mkdir -p "$cache"
-    if [ ! -s "$cache/01firmware.sfs" ]; then
-        info "fetching huge-kernel firmware (cached at $cache)"
-        fw_url="$firstrib_mirror/01firmware.sfs"
-        fetch_fw() {
-            [ -s "$cache/01firmware.sfs" ] && return 0
-            if command -v curl >/dev/null 2>&1; then
-                net_retry "huge-kernel firmware download" 4 \
-                    curl -fL --connect-timeout 30 --max-time 1800 --retry 3 --retry-delay 5 "$fw_url" -o "$cache/01firmware.sfs.part" || return 1
-            elif command -v wget >/dev/null 2>&1; then
-                net_retry "huge-kernel firmware download" 4 \
-                    wget --timeout=30 --tries=3 -O "$cache/01firmware.sfs.part" "$fw_url" || return 1
-            else
-                die "need curl or wget to fetch 01firmware.sfs"
-            fi
-            mv "$cache/01firmware.sfs.part" "$cache/01firmware.sfs"
-        }
-        if command -v flock >/dev/null 2>&1; then
-            ( flock -x 9; fetch_fw ) 9>"$cache/.firmware.lock"
-        else
-            fetch_fw
-        fi
-        [ -s "$cache/01firmware.sfs" ] || die "firmware download failed"
-    fi
-    cp -a "$cache/01firmware.sfs" "$target/01firmware.sfs"
+    cp -a "${opt_firmware:-$cache/01firmware.sfs}" "$target/01firmware.sfs"
 fi
 ok "01firmware.sfs -> $(du -h "$target/01firmware.sfs" | cut -f1)"
 

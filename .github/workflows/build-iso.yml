@@ -371,6 +371,8 @@ jobs:
             ${{ github.workspace }}/cache/rstl-00modules.sfs
             ${{ github.workspace }}/cache/rstl-modules
             ${{ github.workspace }}/cache/rstl-firmware.sfs
+            ${{ github.workspace }}/cache/rstl-fwdiff.sfs
+            ${{ github.workspace }}/cache/01firmware.sfs
             ${{ github.workspace }}/cache/rstl-initrd.gz
             ${{ github.workspace }}/cache/.rstl-initrd.src
             ${{ github.workspace }}/cache/first-rib-initrd.gz
@@ -602,8 +604,16 @@ jobs:
               rm -f "$R/$f"
               cp -a "$CACHE/rstl-$f" "$R/$f"
             done
-            rm -f "$R/01firmware.sfs"
-            cp -a "$CACHE/rstl-firmware.sfs" "$R/01firmware.sfs"
+            # rstl kernel: shared FirstRib 01firmware.sfs + small 02rstl-fw.sfs
+            # overlay (files missing from the stock firmware layer), unless
+            # the overlay could not be prepared.
+            rm -f "$R/01firmware.sfs" "$R/02rstl-fw.sfs"
+            if [ -s "$CACHE/01firmware.sfs" ] && [ -s "$CACHE/rstl-fwdiff.sfs" ]; then
+              cp -a "$CACHE/01firmware.sfs" "$R/01firmware.sfs"
+              cp -a "$CACHE/rstl-fwdiff.sfs" "$R/02rstl-fw.sfs"
+            else
+              cp -a "$CACHE/rstl-firmware.sfs" "$R/01firmware.sfs"
+            fi
             sed -i 's/rstlsway/rstlsway-rstl/g' "$R/grub_config.txt"
             printf '%s\n' \
               "name:   rstlsway-rstl" \

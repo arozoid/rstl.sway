@@ -37,14 +37,94 @@ brightness_page() {
 
 peripherals_page() {
     settings_need_tty
-    options=$(jq -n '[{label:"Bluetooth",value:"bluetooth"},{label:"Wi-Fi",value:"wifi"},{label:"All radio devices",value:"all"}]')
-    result=$(ratl_select "Peripherals" "Toggle radio" "$options" 0) || return 0
-    choice=$(printf '%s' "$result" | jq -r '.values.choice // empty')
-    case "$choice" in
-        bluetooth) if command -v bluetoothctl >/dev/null 2>&1; then if bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then bluetoothctl power off; else bluetoothctl power on; fi; elif command -v rfkill >/dev/null 2>&1; then if rfkill list bluetooth | grep -q 'Soft blocked: no'; then rfkill block bluetooth; else rfkill unblock bluetooth; fi; else ratl_message "Peripherals" "Bluetooth tools are not installed."; fi ;;
-        wifi) if command -v nmcli >/dev/null 2>&1; then if nmcli -t -f WIFI radio 2>/dev/null | grep -q enabled; then nmcli radio wifi off; else nmcli radio wifi on; fi; elif command -v rfkill >/dev/null 2>&1; then if rfkill list wlan | grep -q 'Soft blocked: no'; then rfkill block wlan; else rfkill unblock wlan; fi; else ratl_message "Peripherals" "NetworkManager tools are not installed."; fi ;;
-        all) command -v rfkill >/dev/null 2>&1 && { if rfkill list | grep -q 'Soft blocked: no'; then rfkill block all; else rfkill unblock all; fi; } || ratl_message "Peripherals" "rfkill is not installed." ;;
+    wifi_available=0
+    bluetooth_available=0
+    wifi_on=false
+    bluetooth_on=false
+
+    if command -v nmcli >/dev/null 2>&1; then
+        wifi_available=1
+        [ "$(nmcli -t -f WIFI radio 2>/dev/null)" != enabled ] || wifi_on=true
+    elif command -v rfkill >/dev/null 2>&1; then
+        wifi_available=1
+        rfkill list wlan 2>/dev/null | grep -q 'Soft blocked: no' && wifi_on=true
+    fi
+
+    if command -v bluetoothctl >/dev/null 2>&1; then
+        bluetooth_available=1
+        bluetoothctl show 2>/dev/null | grep -q 'Powered: yes' && bluetooth_on=true
+    elif command -v rfkill >/dev/null 2>&1; then
+        bluetooth_available=1
+        rfkill list bluetooth 2>/dev/null | grep -q 'Soft blocked: no' && bluetooth_on=true
+    fi
+
+    if [ "$wifi_available" -eq 0 ] && [ "$bluetooth_available" -eq 0 ]; then
+        ratl_message "Peripherals" "Install NetworkManager or rfkill for Wi-Fi controls, and BlueZ or rfkill for Bluetooth controls."
+        return 1
+    fi
+
+    controls='[]'
+    if [ "$wifi_available" -eq 1 ]; then
+        controls=$(printf '%s' "$controls" | jq --argjson checked "$wifi_on" '. + [{type:"checkbox",id:"wifi",label:"Wi-Fi radio",checked:$checked}]')
+    else
+        controls=$(printf '%s' "$controls" | jq '. + [{type:"label",text:"Wi-Fi control needs NetworkManager or rfkill.",style:{dim:true}}]')
+    fi
+    if [ "$bluetooth_available" -eq 1 ]; then
+        controls=$(printf '%s' "$controls" | jq --argjson checked "$bluetooth_on" '. + [{type:"checkbox",id:"bluetooth",label:"Bluetooth radio",checked:$checked}]')
+    else
+        controls=$(printf '%s' "$controls" | jq '. + [{type:"label",text:"Bluetooth control needs BlueZ or rfkill.",style:{dim:true}}]')
+    fi
+
+    dialog=$(jq -n --argjson controls "$controls" '{
+        title:"Peripherals",
+        width:"62%",min_width:52,max_width:76,padding:1,
+        children:[
+            {type:"label",text:"Enable or disable each wireless radio independently."},
+            {type:"box",title:"Radio controls",border:"rounded",padding:1,gap:0,children:$controls}
+        ],
+        buttons:[
+            {id:"open_bluetooth",label:"Bluetooth",action:"submit"},
+            {id:"open_wifi",label:"Wi-Fi networks",action:"submit"},
+            {label:"Cancel",action:"cancel"},
+            {id:"apply",label:"Apply",action:"submit",kind:"primary"}
+        ]
+    }')
+    result=$(ratl_page "$dialog") || return 0
+    button=$(printf '%s' "$result" | jq -r '.button // empty')
+    case "$button" in
+        open_bluetooth) "$DOTFILES_DIR/bin/rstl-bt"; return $? ;;
+        open_wifi) "$DOTFILES_DIR/bin/rstl-wifi"; return $? ;;
+        apply) ;;
+        *) return 0 ;;
     esac
+
+    if [ "$wifi_available" -eq 1 ]; then
+        desired=$(printf '%s' "$result" | jq -r '.values.wifi // false')
+        if [ "$desired" != "$wifi_on" ]; then
+            if command -v nmcli >/dev/null 2>&1; then
+                [ "$desired" != true ] || nmcli radio wifi on || { ratl_message "Peripherals" "Could not enable Wi-Fi."; return 1; }
+                [ "$desired" != false ] || nmcli radio wifi off || { ratl_message "Peripherals" "Could not disable Wi-Fi."; return 1; }
+            elif [ "$desired" = true ]; then
+                rfkill unblock wlan || { ratl_message "Peripherals" "Could not unblock Wi-Fi."; return 1; }
+            else
+                rfkill block wlan || { ratl_message "Peripherals" "Could not block Wi-Fi."; return 1; }
+            fi
+        fi
+    fi
+
+    if [ "$bluetooth_available" -eq 1 ]; then
+        desired=$(printf '%s' "$result" | jq -r '.values.bluetooth // false')
+        if [ "$desired" != "$bluetooth_on" ]; then
+            if command -v bluetoothctl >/dev/null 2>&1; then
+                [ "$desired" != true ] || bluetoothctl power on >/dev/null 2>&1 || { ratl_message "Peripherals" "Could not power on Bluetooth. Check that bluetooth.service is running."; return 1; }
+                [ "$desired" != false ] || bluetoothctl power off >/dev/null 2>&1 || { ratl_message "Peripherals" "Could not power off Bluetooth."; return 1; }
+            elif [ "$desired" = true ]; then
+                rfkill unblock bluetooth || { ratl_message "Peripherals" "Could not unblock Bluetooth."; return 1; }
+            else
+                rfkill block bluetooth || { ratl_message "Peripherals" "Could not block Bluetooth."; return 1; }
+            fi
+        fi
+    fi
 }
 
 appearance_page() {

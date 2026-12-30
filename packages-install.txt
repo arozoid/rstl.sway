@@ -12,9 +12,8 @@
 #                      (micro + rovr)
 #   #@firefox          selected by RSTL_FIREFOX=1 or --firefox
 #
-# Renamed packages are NOT listed here: they are resolved by
-# install_or_fallback in bin/install (fd-find/fd, the cursor themes, ...),
-# because the name that resolves depends on the distribution.
+# Distribution-specific package names are mapped by the installer helpers;
+# optional packages that are unavailable on a distro are skipped individually.
 
 #@core
 sway
@@ -76,6 +75,7 @@ mesa
 vulkan-icd-loader
 
 #@optional
+bluez-obex
 ttf-jetbrains-mono-nerd-min
 rstlpk
 # dssd: skipped at install time when GNOME Keyring/KWallet/KeePassXC already
@@ -89,6 +89,7 @@ wiremix
 eva
 awww
 ratl
+rparted
 rstl-pick
 zsh-auto-notify
 power-profiles-daemon

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Open NetworkManager's text user interface for Wi-Fi and connection setup.
+set -u
+if ! command -v nmtui >/dev/null 2>&1; then
+    printf '%s\n' 'rstl-wifi: nmtui is not installed (Fedora package: NetworkManager-tui).' >&2
+    exit 127
+fi
+exec nmtui "$@"
