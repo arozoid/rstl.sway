@@ -531,6 +531,7 @@ fetch_rstl_assets() {
         mkdir -p "$base_extract"
         if unsquashfs -f -d "$base_extract" "$base_fw" >/dev/null 2>&1; then
             # Normalize both trees to usr/lib/firmware for byte-for-byte diff.
+            case "$base_extract" in /*) ;; *) base_extract="$PWD/$base_extract" ;; esac
             base_dir="$base_extract/usr/lib/firmware"
             [ -d "$base_dir" ] || base_dir="$base_extract/lib/firmware"
             [ -d "$base_dir" ] || base_dir="$base_extract/firmware"
@@ -538,15 +539,19 @@ fetch_rstl_assets() {
                 diffw="$cache/.rstl-fwdiff"
                 rm -rf "$diffw"
                 mkdir -p "$diffw/usr/lib/firmware"
-                ( cd "$rstl_fww/usr/lib/firmware" && find . -type f -print0 ) \
+                rstl_fw_dir="$PWD/$rstl_fww/usr/lib/firmware"
+                ( cd "$rstl_fw_dir" && find . -type f -print0 ) \
                     | while IFS= read -r -d '' rel; do
                         rel="${rel#./}"
+                        src="$rstl_fw_dir/$rel"
                         target="$base_dir/$rel"
-                        if [ ! -f "$target" ] || ! cmp -s "$rel" "$target"; then
+                        if [ ! -f "$target" ] || ! cmp -s "$src" "$target"; then
                             mkdir -p "$diffw/usr/lib/firmware/$(dirname "$rel")"
-                            cp -a "$rel" "$diffw/usr/lib/firmware/$rel"
+                            cp -a "$src" "$diffw/usr/lib/firmware/$rel"
                         fi
                     done
+                # find | while runs in a subshell on some shells, but the loop
+                # above writes to $diffw on disk, not to shell variables
                 mksquashfs "$diffw" "$cache/rstl-fwdiff.sfs" \
                     -noappend -comp zstd -Xcompression-level 19 -no-progress >/dev/null
                 ok "rstl firmware overlay -> $(du -h "$cache/rstl-fwdiff.sfs" | cut -f1)"

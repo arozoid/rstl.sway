@@ -1,203 +1,99 @@
-# rstl.sway · ~800 MiB distro
-> (pronounced "rustle dot sway")
+# rstl.sway
 
-ultra lean & minimalistic sway desktop for void, fedora, arch, and artix linux, designed to make the most of your screen space while keeping essential desktop features and resource usage low, especially on laptops.
+**the simple system that does things right.**
+
+an ultra-lean, minimalistic sway desktop for arch, artix, fedora, and void linux. designed to make the most of your screen space while keeping essential desktop features and resource usage low, especially on laptops.
 
 ## features
 
-- **window manager:** sway
-- **status bar:** yambar
-- **launcher:** rofi
-- **notifications:** mako
-- **file managers:** spf / rovr
-- **audio:** pipewire / wiremix
-- **bluetooth:** rstl-bt
-- **networking:** networkmanager / nmtui
-- **clipboard:** clipse
-- **calculator:** eva
-- **emoji picker:** latuicon
-- **lock screen:** swaylock
-- **screenshots:** grim / slurp
-- **terminal:** foot
-- **editors:** neovim / micro
-- **login:** greetd / tuigreet
-- **browser:** firefox (optional)
-- **app picker:** [rstl-pick](https://github.com/arozoid/rstl-pick)
-
-also includes multimedia codecs, polkit authentication, secret service and xdg portal integration.
-
-the full desktop, excluding a browser, adds approximately 800 MiB over a completely bare arch installation, with a total installed rootfs of around 1 GiB. often, on an already set up operating system, it adds much less (often between 200-400 MiB).
+- **lightweight:** low memory usage, small installations, and compact ISOs.
+- **minimal:** a clean desktop without unnecessary components.
+- **modular:** standard tools, each doing one job.
+- **configurable:** straightforward configuration with support for custom overrides.
+- **portable:** supports multiple distributions and init systems.
 
 ## installation
 
-```bash
+clone the repository and run the installer:
+
+```sh
 git clone https://github.com/arozoid/rstl.sway.git ~/.config/rstl.sway/
 cd ~/.config/rstl.sway/
 ./bin/install
 ```
 
-follow the installer prompts to select the features you want.
+for an unattended installation:
+
+```sh
+./bin/install --yes --program vim --no-firefox
+```
 
 ### editions
 
-all editions use the same dotfiles and can be switched between at any time.
+| edition | installer | description |
+|---|---|---|
+| full | `bin/install` | complete desktop with editor and extras |
+| minimal | `bin/minstall` | desktop without additional extras |
+| base | `bin/binstall` | smallest desktop configuration |
 
-| edition | installer   | packages |
-| ------- | ----------- | -------- |
-| full    | `install`   | 58-64    |
-| minimal | `minstall`  | 58-62    |
-| base    | `binstall`  | 40-41    |
+all editions share the same dotfiles and can be switched between at any time.
 
-- **full:** complete desktop with editor and extras.
-- **minimal:** desktop without editor and extras.
-- **base:** minimal desktop without editor, lock screen, idle management or clipboard daemon.
+## desktop stack
 
-package lists can be edited directly in `packages-install*.txt`.
+| component | software |
+|---|---|
+| window manager | sway |
+| status bar | yambar |
+| launcher | rofi |
+| terminal | foot |
+| shell | zsh |
+| editors | neovim, micro |
+| file managers | superfile, rovr, lf |
+| notifications | mako |
+| audio | pipewire, wireplumber |
+| networking | networkmanager |
+| login | greetd, tuigreet |
 
-all installers support:
+additional utilities provide screenshots, clipboard management, authentication, display configuration, and more.
 
-| flag                  | description                                                     |
-| --------------------- | --------------------------------------------------------------- |
-| `--yes`, `-y`         | skip prompts                                                    |
-| `--program vim/mouse` | select program edition                                          |
-| `--firefox`           | install firefox                                                 |
-| `--no-firefox`        | skip firefox                                                    |
-| `--no-cleanup`        | skip package cleanup                                            |
-| `--root`              | install into `/root` (must already be root)                     |
-| `--runit`             | manage services with runit instead of systemd (default on Void) |
-| `--systemd`           | manage services with systemd (overrides the Void default)       |
-| `--help`              | show available options                                          |
+## footprint
 
-for root installations, pass `--root` to the installer itself:
+rstl.sway is built to keep resource usage low without sacrificing essential desktop functionality.
 
-```bash
-sudo bin/install --root --yes
-sudo bin/minstall --root --yes
-sudo bin/binstall --root --yes
-sudo bin/update.sh --root --yes
-```
+- approximately 200 mib idle desktop memory usage, excluding page cache.
+- around 40–64 packages depending on edition.
+- complete bootable ISOs below 1 gib.
+- squashfs compression with zstd.
 
-the distribution is detected from the package manager (`arch`, `artix`,
-`fedora`, `void`) and recorded in `.rstl-edition`. on Void and Artix runit is
-the default init system; `--systemd` overrides that, and `--runit` asks for
-runit anywhere it is installed.
+actual usage and installation sizes vary by distribution, edition, and kernel.
 
-there is no `systemctl --user` under runit, so the installers skip per-user
-services and write `sway/config.d/90-audio.conf`, which starts pipewire in the
-sway session. WirePlumber and the PulseAudio interface are linked from the
-distribution's example configs into `~/.config/pipewire/pipewire.conf.d`.
+## updates
 
-### updating
+update packages and dotfiles with:
 
-```bash
+```sh
 rstl-tune update
 ```
 
-updates packages and dotfiles, then reapplies the installed edition. `--runit` /
-`--systemd` override the recorded init system; everything else (edition,
-program, firefox, distribution, init) is read from `.rstl-edition`, which the
-installers rewrite on every run.
+`rstl` remains available as a compatibility alias.
 
-`rstl` is deprecated. Its update form remains as a compatibility alias, but new
-installs and documentation use `rstl-tune update`. Use `--help` to see updater
-options.
+## ISOs
 
-### rstl-tune
+prebuilt frugal ISOs are published weekly through GitHub Actions, with different desktop configurations, kernels, and CPU optimization tiers.
 
-rstl-tune is the settings manager for rstl.sway, built on [ratl](https://github.com/arozoid/ratl).
+[**download the latest release →**](https://github.com/arozoid/rstl.sway/releases/latest)
 
-unfortunately, this is still a work in progress, and is only "half-working" at the moment.
+## related projects
 
-### building isos
+- [ratl](https://github.com/arozoid/ratl) — declarative terminal interfaces powered by ratatui.
+- [rstl-pick](https://github.com/arozoid/rstl-pick) — TUI application picker.
+- [rstl.repo](https://github.com/arozoid/rstl.repo) — package repositories.
+- [rstl.linuz](https://github.com/arozoid/rstl.linuz) — custom kernel configuration and builds.
 
-the weekly ISOs are built by `.github/workflows/build-iso.yml`:
+## documentation
 
-1. `mkrootfs-*.sh` builds a local rootfs through `rootfs-common.sh`.
-2. `mkfrugal-rstl.sh` stages the selected flavor and assembles the frugal.
-3. `mkfrugal-iso.sh` wraps the frugal into a bootable ISO.
+for detailed installation instructions, configuration, keybindings, benchmarks, and ISO build information, visit the [rstl.sway documentation](https://arozoid.github.io/rstl/).
 
-the rootfs, CachyOS bootstrap, system upgrade and kernel install run once per
-microarchitecture and are reused by the layered ISO jobs. downloaded pacman
-packages are shared through `mkfrugal-rstl.sh --pkgcache DIR` (bind-mounted for
-the build and removed before the image is assembled), and GitHub Actions caches
-that directory plus the container's package cache. the CachyOS signing key is
-imported from its keyring package instead of a keyserver.
+---
 
-these scripts can also be used standalone, for your own workflow! however, it is required to be running arch / artix linux, or have artix-bootstrap installed on your system.
-
-## configuration
-
-sway configuration is stored in `sway/`.
-
-| file                          | description                        |
-| ----------------------------- | ---------------------------------- |
-| `config`                      | main configuration and window rules |
-| `config.d/05-default-apps.conf` | terminal and launcher defaults    |
-| `config.d/10-appearance.conf` | appearance and window borders      |
-| `config.d/20-cursor.conf`     | cursor theme                       |
-| `config.d/25-displays.conf`   | display configuration              |
-| `config.d/30-input.conf`      | keyboard and pointer settings      |
-| `config.d/40-autostart.conf`  | startup applications               |
-| `config.d/50-keybindings.conf` | Sway shortcuts                    |
-
-custom configuration can be added through additional files in `config.d/`.
-
-on startup and after display hotplugs, `scripts/align-refresh.sh` locks all
-active outputs to a single refresh rate so games cannot pick up a mismatched
-rate from one of two displays and flicker. put a Hz value in `local/refresh`
-to force a specific common rate.
-
-## programs
-
-additional programs and packages include:
-
-- **desktop:** sway, yambar, rofi, mako, awww
-- **terminal:** foot, zsh
-- **editors:** neovim, micro
-- **file management:** superfile, rovr, lf
-- **audio:** pipewire, wiremix
-- **bluetooth:** bluez, rstl-bt
-- **networking:** networkmanager
-- **clipboard:** wl-clipboard, clipse
-- **fonts:** jetbrains mono nerd, noto emoji
-- **icons:** papirus dark, hicolor
-- **security:** dssd, rstlpk
-- **portals:** xdg-desktop-portal-termfilechooser
-- **utilities:** eva, latuicon
-
-some packages are provided through [rstl.repo](https://github.com/arozoid/rstl.repo).
-
-## keybindings
-
-| shortcut                  | action                    |
-| ------------------------- | ------------------------- |
-| `win+d`                   | application launcher      |
-| `win+enter`               | terminal                  |
-| `win+shift+s`             | screenshot                |
-| `win+backspace`           | power menu                |
-| `win+o`                   | app picker                |
-| `win+f`                   | fullscreen                |
-| `win+e`                   | split windows             |
-| `win+w`                   | tabbed layout             |
-| `win+space`               | floating window           |
-| `win+shift+q`             | close window              |
-| `win+hjkl` / arrows       | switch windows            |
-| `win+shift+hjkl` / arrows | move windows              |
-| `win+1-9`                 | switch workspace on this display |
-| `win+shift+1-9`           | move window to this display's workspace |
-| `win+ctrl+left/right`     | previous/next workspace   |
-| `win+tab`                 | switch to next display (cursor follows) |
-| `win+shift+tab`           | move window to next display |
-| `win+r`                   | resize mode               |
-| `win+lmb`                 | move window               |
-| `win+rmb`                 | resize window             |
-| `win+shift+c`             | reload sway configuration |
-| `win+shift+o`             | toggle all displays       |
-
-function keys `f1-f12` control brightness, volume and other hardware features.
-
-## credits
-
-- [melatonia/meloworld-dotfiles](https://github.com/melatonia/meloworld-dotfiles) for the startup sound and default wallpaper.
-- [firstrib](https://gitlab.com/firstrib/firstrib) for the initrd and frugal installation scripts.
-- [cachyos](https://cachyos.org) for the kernel and linux-cachyos-bore base used by [rstl.linuz](https://github.com/arozoid/rstl.linuz).
+**rstl.sway** · [arozoid](https://github.com/arozoid)
