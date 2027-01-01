@@ -10,17 +10,17 @@ margin=6
 
 font=JetBrainsMono Nerd Font 10
 
-default-timeout=8000
-
 [urgency="low"]
 background-color=#242a26F5
 text-color=#bfc9c2FF
 border-color=#3b4b40FF
+default-timeout=9000
 
 [urgency="normal"]
 background-color=#29332cF5
 text-color=#d4e0d7FF
 border-color=#455b49FF
+default-timeout=9000
 
 [urgency="critical"]
 background-color=#303d32FF

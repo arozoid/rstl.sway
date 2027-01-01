@@ -1,6 +1,6 @@
 # rstl.sway
 
-**the simple system that does things right.**
+![rstl.sway](./assets/images/preview.png)
 
 an ultra-lean, minimalistic sway desktop for arch, artix, fedora, and void linux. designed to make the most of your screen space while keeping essential desktop features and resource usage low, especially on laptops.
 
