@@ -10,9 +10,8 @@
 #                           in); with --kernel vdpup the stock FirstRib initrd
 #     00modules.sfs         zstd level 19 squashfs of the full module tree
 #                           (with --kernel vdpup: the stock FirstRib modules sfs)
-#     01firmware.sfs        huge-kernel firmware (FirstRib, zstd level 19)
-#     02rstl-fw.sfs         rstl-only firmware overlay (files missing from
-#                           the FirstRib 01firmware.sfs); --kernel rstl only
+#     01firmware.sfs        huge-kernel firmware (FirstRib, or the rstl.linuz
+#                           release tree with --kernel rstl; zstd level 19)
 #     07rootfs/             the CachyOS root filesystem (squashed by the ISO maker)
 #     grub_config.txt       GRUB menu entry snippet (disk boot, UUID placeholder)
 #     readme_kernel_version.txt
@@ -376,8 +375,6 @@ fi
 #                         as /usr/lib/modules so mkFRkernel can build the
 #                         initrd from it in the normal section 8 flow)
 #   rstl-firmware.sfs     the release's firmware tree, usrmerge + zstd 19
-#   rstl-fwdiff.sfs       only the rstl firmware files missing from the
-#                         FirstRib 01firmware.sfs, usrmerge + zstd 19
 #   rstl-initrd.gz        mkFRkernel initrd built from rstl-modules (shared by
 #                         every flavor/config of the prepared release)
 # --rstl-source DIR reuses a pre-extracted tree (boot/ + lib/ + config) and
@@ -451,7 +448,6 @@ fetch_rstl_assets() {
         rstl_assets_stamp="$cache/.rstl-assets.src"
         if [ -s "$cache/rstl-vmlinuz" ] && [ -s "$cache/rstl-00modules.sfs" ] \
             && [ -s "$cache/rstl-firmware.sfs" ] \
-            && [ -s "$cache/rstl-fwdiff.sfs" ] \
             && [ -d "$cache/rstl-modules/usr/lib/modules" ] \
             && [ "$(cat "$rstl_assets_stamp" 2>/dev/null)" = "$rstl_tok" ]; then
             ok "rstl assets already prepared ($rstl_asset)"
@@ -512,54 +508,6 @@ fetch_rstl_assets() {
     mksquashfs "$rstl_fww" "$cache/rstl-firmware.sfs" \
         -noappend -comp zstd -Xcompression-level 19 -no-progress >/dev/null
 
-    # Build a small rstl-only firmware overlay (02rstl-fw.sfs): the FirstRib
-    # 01firmware.sfs is shared with cachyos/vdpup, so shipping the full 254M
-    # rstl firmware tree as 01firmware.sfs duplicated ~144M of blobs. Keep only
-    # files that differ from or are absent in the FirstRib firmware layer, and
-    # replace 01firmware.sfs with the stock layer at assembly time. If the
-    # FirstRib layer is unavailable, fall back to the full rstl-firmware.sfs.
-    rm -f "$cache/rstl-fwdiff.sfs"
-    base_fw="$cache/01firmware.sfs"
-    if [ ! -s "$base_fw" ] && command -v curl >/dev/null 2>&1; then
-        curl -fsSL --connect-timeout 30 --max-time 1800 --retry 3 --retry-delay 5 \
-            "$firstrib_mirror/01firmware.sfs" -o "$base_fw.part" 2>/dev/null \
-            && mv "$base_fw.part" "$base_fw" || rm -f "$base_fw.part"
-    fi
-    if [ -s "$base_fw" ] && command -v unsquashfs >/dev/null 2>&1; then
-        base_extract="$cache/.rstl-fwbase"
-        rm -rf "$base_extract"
-        mkdir -p "$base_extract"
-        if unsquashfs -f -d "$base_extract" "$base_fw" >/dev/null 2>&1; then
-            # Normalize both trees to usr/lib/firmware for byte-for-byte diff.
-            case "$base_extract" in /*) ;; *) base_extract="$PWD/$base_extract" ;; esac
-            base_dir="$base_extract/usr/lib/firmware"
-            [ -d "$base_dir" ] || base_dir="$base_extract/lib/firmware"
-            [ -d "$base_dir" ] || base_dir="$base_extract/firmware"
-            if [ -d "$base_dir" ]; then
-                diffw="$cache/.rstl-fwdiff"
-                rm -rf "$diffw"
-                mkdir -p "$diffw/usr/lib/firmware"
-                rstl_fw_dir="$PWD/$rstl_fww/usr/lib/firmware"
-                ( cd "$rstl_fw_dir" && find . -type f -print0 ) \
-                    | while IFS= read -r -d '' rel; do
-                        rel="${rel#./}"
-                        src="$rstl_fw_dir/$rel"
-                        target="$base_dir/$rel"
-                        if [ ! -f "$target" ] || ! cmp -s "$src" "$target"; then
-                            mkdir -p "$diffw/usr/lib/firmware/$(dirname "$rel")"
-                            cp -a "$src" "$diffw/usr/lib/firmware/$rel"
-                        fi
-                    done
-                # find | while runs in a subshell on some shells, but the loop
-                # above writes to $diffw on disk, not to shell variables
-                mksquashfs "$diffw" "$cache/rstl-fwdiff.sfs" \
-                    -noappend -comp zstd -Xcompression-level 19 -no-progress >/dev/null
-                ok "rstl firmware overlay -> $(du -h "$cache/rstl-fwdiff.sfs" | cut -f1)"
-                rm -rf "$diffw"
-            fi
-        fi
-        rm -rf "$base_extract"
-    fi
     rm -rf "$rstl_fww"
 
     if [ -z "$opt_rstl_source" ]; then
@@ -570,8 +518,7 @@ fetch_rstl_assets() {
     [ -n "$opt_rstl_source" ] || rm -rf "$rstl_work"
     ok "rstl assets ready: vmlinuz $(du -h "$cache/rstl-vmlinuz" | cut -f1), \
 00modules.sfs $(du -h "$cache/rstl-00modules.sfs" | cut -f1), \
-firmware $(du -h "$cache/rstl-firmware.sfs" | cut -f1), \
-overlay $(du -h "$cache/rstl-fwdiff.sfs" | cut -f1), kernel $rstl_modver"
+firmware $(du -h "$cache/rstl-firmware.sfs" | cut -f1), kernel $rstl_modver"
     if [ -z "$opt_rstl_source" ]; then
         build_rstl_initrd
     fi
@@ -579,7 +526,7 @@ overlay $(du -h "$cache/rstl-fwdiff.sfs" | cut -f1), kernel $rstl_modver"
 
 if [ "$fetch_rstl_mode" -eq 1 ]; then
     fetch_rstl_assets
-    for f in rstl-vmlinuz rstl-00modules.sfs rstl-firmware.sfs rstl-fwdiff.sfs rstl-initrd.gz; do
+    for f in rstl-vmlinuz rstl-00modules.sfs rstl-firmware.sfs rstl-initrd.gz; do
         [ -e "$cache/$f" ] && printf '  %s (%s)\n' "$f" "$(du -h "$cache/$f" | cut -f1)"
     done
     printf '  rstl-modules/ (plain tree, %s)\n' "$(du -sh "$cache/rstl-modules" | cut -f1)"
@@ -1559,15 +1506,7 @@ if [ -z "$opt_firmware" ] && [ ! -s "$cache/01firmware.sfs" ]; then
     fi
     [ -s "$cache/01firmware.sfs" ] || die "firmware download failed"
 fi
-rm -f "$target/02rstl-fw.sfs"
-if [ "$kernel_rstl" -eq 1 ] && [ -z "$opt_firmware" ] \
-    && [ -s "$cache/01firmware.sfs" ] && [ -s "$cache/rstl-fwdiff.sfs" ]; then
-    # Shared FirstRib firmware + small rstl-only overlay (NN=02 layer).
-    cp -a "$cache/01firmware.sfs" "$target/01firmware.sfs"
-    cp -a "$cache/rstl-fwdiff.sfs" "$target/02rstl-fw.sfs"
-    ok "02rstl-fw.sfs -> $(du -h "$target/02rstl-fw.sfs" | cut -f1)"
-elif [ "$kernel_rstl" -eq 1 ] && [ -z "$opt_firmware" ]; then
-    # No FirstRib base available: fall back to full rstl firmware tree.
+if [ "$kernel_rstl" -eq 1 ] && [ -z "$opt_firmware" ]; then
     cp -a "$cache/rstl-firmware.sfs" "$target/01firmware.sfs"
 else
     cp -a "${opt_firmware:-$cache/01firmware.sfs}" "$target/01firmware.sfs"
